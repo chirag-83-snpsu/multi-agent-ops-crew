@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --orange: #FF4D00;
+  --black: #000000;
+  --white: #FFFFFF;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: #FF4D00;
+  color: #000000;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+}
+
+::selection {
+  background: #000000;
+  color: #FF4D00;
+}
+
+.font-brutal-display {
+  font-family: var(--font-archivo-black), sans-serif;
+  text-transform: uppercase;
+  letter-spacing: -0.04em;
+  line-height: 0.86;
+}
+
+.font-brutal-mono {
+  font-family: var(--font-space-mono), monospace;
+  letter-spacing: -0.02em;
+}
+
+.marquee-wrapper:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+.service-row {
+  transition: background-color 150ms ease;
+}
+
+.service-row:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.service-title {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.service-row:hover .service-title {
+  transform: translateX(16px);
+}
+
+.service-arrow {
+  opacity: 0.4;
+  transition: opacity 200ms ease, transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.service-row:hover .service-arrow {
+  opacity: 1;
+  transform: rotate(45deg);
+}
+
+/* Sharp brutalist overrides for React Flow */
+.react-flow__node {
+  border-radius: 0px !important;
+}
+
+.react-flow__controls,
+.react-flow__controls-button {
+  border-radius: 0px !important;
+  border-color: #000000 !important;
+  background-color: #FFFFFF !important;
+  color: #000000 !important;
+}
+
+.react-flow__minimap {
+  border-radius: 0px !important;
+  border: 2px solid #000000 !important;
+}

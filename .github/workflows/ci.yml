@@ -1,0 +1,73 @@
+name: MAOC CI & Security Release Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  backend-tests-evals-and-audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: uv sync --frozen || uv sync
+      - name: Lint backend (ruff)
+        run: uv run --no-sync ruff check app tests ../evals
+      - name: Run unit, security & Golden Evaluation Suite
+        run: uv run --no-sync pytest tests/ ../evals/ -v
+      - name: Supply-chain vulnerability scan (pip-audit)
+        run: uv run --no-sync pip-audit
+
+  frontend-build-and-audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: TypeScript typecheck
+        run: npm run typecheck
+      - name: Next.js production build
+        run: npm run build
+      - name: Dependency audit (npm audit)
+        run: npm audit --audit-level=critical
+
+  container-trivy-scan:
+    runs-on: ubuntu-latest
+    needs: [backend-tests-evals-and-audit, frontend-build-and-audit]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend container image
+        run: docker build -t maoc-backend:ci ./backend
+      - name: Build frontend container image
+        run: docker build -t maoc-frontend:ci ./frontend
+      - name: Scan backend image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: maoc-backend:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL
+      - name: Scan frontend image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: maoc-frontend:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL
