@@ -6,6 +6,7 @@ admin governance control, and the 100 Free OSS Integrations directory against li
 """
 import os
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -20,7 +21,7 @@ FRONTEND_URL = os.environ.get("E2E_FRONTEND_URL", "http://127.0.0.1:3011")
 BACKEND_URL = os.environ.get("E2E_BACKEND_URL", "http://127.0.0.1:8011")
 SCRATCH_DIR = os.environ.get(
     "E2E_SCRATCH_DIR",
-    r"C:\Users\CHIRAG\.gemini\antigravity\brain\7292e11b-a58c-46c2-879a-ae6d0d879ff0\scratch",
+    os.path.join(tempfile.gettempdir(), "maoc-selenium"),
 )
 
 

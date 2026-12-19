@@ -1,0 +1,80 @@
+name: PostgreSQL 16 & Redis 7 Integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-and-redis-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: maoc
+          POSTGRES_USER: maoc_migrator
+          POSTGRES_PASSWORD: ci_migrator_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U maoc_migrator -d maoc"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      APP_ENV: development
+      DATABASE_URL: postgresql+asyncpg://maoc_migrator:ci_migrator_password@127.0.0.1:5432/maoc
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://maoc_migrator:ci_migrator_password@127.0.0.1:5432/maoc
+      CHECKPOINT_DATABASE_URL: postgresql://maoc_migrator:ci_migrator_password@127.0.0.1:5432/maoc
+      REDIS_URL: redis://127.0.0.1:6379/0
+      LLM_MOCK_MODE: "true"
+      JWT_CURRENT_SECRET: ci-integration-jwt-secret-at-least-32-chars
+      VAULT_MASTER_KEY: ci-integration-vault-master-key-32-chars
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Verify uv.lock & install dependencies
+        run: |
+          uv lock --check
+          uv sync --frozen
+      - name: Initialize PostgreSQL maoc_app role
+        run: |
+          uv run --no-sync python -c "
+          import psycopg
+          with psycopg.connect('postgresql://maoc_migrator:ci_migrator_password@127.0.0.1:5432/maoc', autocommit=True) as conn:
+              conn.execute(\"DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'maoc_app') THEN CREATE ROLE maoc_app WITH LOGIN PASSWORD 'ci_app_password'; END IF; END \$\$;\")
+          "
+      - name: Run Alembic migrations against PostgreSQL 16
+        run: uv run --no-sync alembic upgrade head
+      - name: Run PostgreSQL 16 & Redis 7 integration suite
+        run: uv run --no-sync pytest integration_tests/pg_redis_suite.py -v

@@ -1,0 +1,79 @@
+name: Nightly Live OSS Container Integration
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-oss-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wave1-oss-containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build backend test image
+        run: docker build -t maoc-backend:nightly ./backend
+
+      - name: Start Wave-1 OSS targets (Prometheus, Loki, Gitea, Metabase)
+        run: |
+          docker compose -f infra/docker-compose.free.yml up -d prometheus loki gitea metabase
+
+      - name: Wait for OSS containers to become ready
+        run: |
+          echo "Waiting for Prometheus, Loki, and Gitea..."
+          for i in $(seq 1 45); do
+            if curl -sf http://127.0.0.1:9090/-/ready >/dev/null && \
+               curl -sf http://127.0.0.1:3100/ready >/dev/null && \
+               curl -sf http://127.0.0.1:3104/api/v1/version >/dev/null; then
+              echo "Prometheus, Loki, and Gitea are ready!"
+              break
+            fi
+            sleep 2
+          done
+
+          echo "Waiting for Metabase..."
+          for i in $(seq 1 75); do
+            if curl -sf http://127.0.0.1:3108/api/health | grep -q '"ok"'; then
+              echo "Metabase is ready!"
+              break
+            fi
+            sleep 2
+          done
+
+          curl -sf http://127.0.0.1:9090/-/ready
+          curl -sf http://127.0.0.1:3100/ready
+          curl -sf http://127.0.0.1:3104/api/v1/version
+          curl -sf http://127.0.0.1:3108/api/health
+
+      - name: Run live OSS integration suite on Docker network
+        run: |
+          NET_NAME=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' maoc-prometheus)
+          docker run --rm --user root --network "$NET_NAME" \
+            -v "${{ github.workspace }}/backend/integration_tests:/app/integration_tests:ro" \
+            -e APP_ENV=development \
+            -e TRUSTED_INTERNAL_SERVICES=prometheus,loki,gitea,metabase \
+            -e OSS_PROMETHEUS_URL=http://prometheus:9090 \
+            -e OSS_LOKI_URL=http://loki:3100 \
+            -e OSS_GITEA_URL=http://gitea:3000 \
+            -e OSS_METABASE_URL=http://metabase:3000 \
+            maoc-backend:nightly \
+            sh -c "uv pip install --no-cache pytest pytest-asyncio && uv run --no-sync pytest integration_tests/oss_live_suite.py -v"
+
+      - name: Collect OSS container logs on failure
+        if: failure()
+        run: |
+          docker compose -f infra/docker-compose.free.yml logs --tail=150 prometheus loki gitea metabase
+
+      - name: Cleanup OSS containers
+        if: always()
+        run: |
+          docker compose -f infra/docker-compose.free.yml down -v --remove-orphans || true
