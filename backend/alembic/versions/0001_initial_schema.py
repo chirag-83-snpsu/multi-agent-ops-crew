@@ -179,11 +179,17 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'audit_events table is append-only; % is prohibited', TG_OP;
             END;
             $$ LANGUAGE plpgsql;
-
+            """
+        )
+        op.execute(
+            """
             CREATE TRIGGER trg_audit_events_immutable
             BEFORE UPDATE OR DELETE ON audit_events
             FOR EACH ROW EXECUTE FUNCTION prevent_audit_events_mutation();
-
+            """
+        )
+        op.execute(
+            """
             DO $$
             BEGIN
                 IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'maoc_app') THEN
