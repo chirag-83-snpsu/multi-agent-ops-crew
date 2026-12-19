@@ -51,23 +51,16 @@ jobs:
     needs: [backend-tests-evals-and-audit, frontend-build-and-audit]
     steps:
       - uses: actions/checkout@v4
+      - name: Install Trivy CLI (v0.77.0)
+        run: |
+          curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.deb -o /tmp/trivy.deb
+          sudo dpkg -i /tmp/trivy.deb
+          rm -f /tmp/trivy.deb
       - name: Build backend container image
         run: docker build -t maoc-backend:ci ./backend
       - name: Build frontend container image
         run: docker build -t maoc-frontend:ci ./frontend
       - name: Scan backend image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: maoc-backend:ci
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          severity: CRITICAL
+        run: trivy image --format table --exit-code 1 --ignore-unfixed --severity CRITICAL maoc-backend:ci
       - name: Scan frontend image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: maoc-frontend:ci
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          severity: CRITICAL
+        run: trivy image --format table --exit-code 1 --ignore-unfixed --severity CRITICAL maoc-frontend:ci
