@@ -1,3 +1,6 @@
+import asyncio
+import smtplib
+from email.message import EmailMessage
 from typing import Any, Literal
 
 from pydantic import Field
@@ -5,6 +8,7 @@ from pydantic import Field
 from app.core.guardrails import check_refund_threshold
 from app.orchestrator.state import AgentRole, StrictBaseModel
 from app.tools.connectors.base import ConnectorContext, http_json_request
+from app.tools.connectors.mcp_client import call_mcp_tool
 from app.tools.connectors.sql_sandbox import execute_sandboxed_sql
 from app.tools.registry import ToolDefinition, register_tools
 
@@ -258,7 +262,62 @@ async def _handle_mattermost_post(args: MattermostPostMessageArgs, ctx: Connecto
     )
 
 
+def _send_smtp_sync(
+    *,
+    host: str,
+    port: int,
+    username: str,
+    password: str,
+    sender: str,
+    recipient: str,
+    subject: str,
+    body_text: str,
+    use_ssl: bool,
+) -> None:
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = recipient
+    msg["Subject"] = subject
+    msg.set_content(body_text)
+    if use_ssl:
+        with smtplib.SMTP_SSL(host, port, timeout=10) as smtp:
+            if username:
+                smtp.login(username, password)
+            smtp.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=10) as smtp:
+            smtp.ehlo()
+            if port in (587, 2525):
+                try:
+                    smtp.starttls()
+                except smtplib.SMTPNotSupportedError:
+                    pass
+            if username:
+                smtp.login(username, password)
+            smtp.send_message(msg)
+
+
 async def _handle_postal_send(args: PostalSendReplyArgs, ctx: ConnectorContext) -> dict[str, Any]:
+    smtp_host = str(ctx.credentials.get("smtp_host") or ctx.extra_settings.get("smtp_host") or "")
+    if smtp_host:
+        smtp_port = int(ctx.credentials.get("smtp_port") or ctx.extra_settings.get("smtp_port") or 587)
+        username = str(ctx.credentials.get("username") or "")
+        password = str(ctx.credentials.get("password") or "")
+        sender = str(ctx.credentials.get("from_email") or username or "opscrew@localhost")
+        use_ssl = bool(ctx.extra_settings.get("smtp_ssl", smtp_port == 465))
+        await asyncio.to_thread(
+            _send_smtp_sync,
+            host=smtp_host,
+            port=smtp_port,
+            username=username,
+            password=password,
+            sender=sender,
+            recipient=args.recipient,
+            subject=args.subject,
+            body_text=args.body_text,
+            use_ssl=use_ssl,
+        )
+        return {"mode": "live_smtp", "queued": True, "recipient": args.recipient, "subject": args.subject}
     if not ctx.base_url:
         return {"mode": "sandbox", "queued": True, "recipient": args.recipient, "subject": args.subject}
     return await http_json_request(
@@ -271,6 +330,8 @@ async def _handle_postal_send(args: PostalSendReplyArgs, ctx: ConnectorContext) 
 
 
 async def _handle_chatwoot_get(args: ChatwootGetConversationArgs, ctx: ConnectorContext) -> dict[str, Any]:
+    if ctx.extra_settings.get("mcp_url") or ctx.extra_settings.get("mcp_command"):
+        return await call_mcp_tool(ctx, "chatwoot_get_conversation", args.model_dump())
     if not ctx.base_url:
         return {
             "mode": "sandbox",
@@ -365,6 +426,8 @@ async def _handle_gitea_rollback_pr(args: GiteaCreateRollbackPrArgs, ctx: Connec
 
 
 async def _handle_prometheus_query(args: PrometheusQueryRangeArgs, ctx: ConnectorContext) -> dict[str, Any]:
+    if ctx.extra_settings.get("mcp_url") or ctx.extra_settings.get("mcp_command"):
+        return await call_mcp_tool(ctx, "prometheus_query_range", args.model_dump())
     if not ctx.base_url:
         return {"mode": "sandbox", "promql": args.promql, "status": "success", "samples": [[1734500000, "0.94"]]}
     return await http_json_request(
@@ -377,6 +440,8 @@ async def _handle_prometheus_query(args: PrometheusQueryRangeArgs, ctx: Connecto
 
 
 async def _handle_loki_query(args: LokiQueryLogsArgs, ctx: ConnectorContext) -> dict[str, Any]:
+    if ctx.extra_settings.get("mcp_url") or ctx.extra_settings.get("mcp_command"):
+        return await call_mcp_tool(ctx, "loki_query_logs", args.model_dump())
     if not ctx.base_url:
         return {"mode": "sandbox", "logql": args.logql, "matched_lines": 12, "sample": "502 bad gateway upstream"}
     return await http_json_request(
@@ -462,12 +527,16 @@ async def _handle_woo_refund(args: WooIssueRefundArgs, ctx: ConnectorContext) ->
     return {"mode": "live", "threshold_gate": gate, "data": res}
 
 
-async def _handle_pg_readonly(args: SqlReadonlyQueryArgs, _ctx: ConnectorContext) -> dict[str, Any]:
-    return await execute_sandboxed_sql(engine_name="postgres_pgvector", query=args.query, max_rows=args.limit)
+async def _handle_pg_readonly(args: SqlReadonlyQueryArgs, ctx: ConnectorContext) -> dict[str, Any]:
+    return await execute_sandboxed_sql(
+        engine_name="postgresql_pgvector", query=args.query, max_rows=args.limit, ctx=ctx
+    )
 
 
-async def _handle_duckdb_readonly(args: SqlReadonlyQueryArgs, _ctx: ConnectorContext) -> dict[str, Any]:
-    return await execute_sandboxed_sql(engine_name="duckdb", query=args.query, max_rows=args.limit)
+async def _handle_duckdb_readonly(args: SqlReadonlyQueryArgs, ctx: ConnectorContext) -> dict[str, Any]:
+    return await execute_sandboxed_sql(
+        engine_name="duckdb", query=args.query, max_rows=args.limit, ctx=ctx
+    )
 
 
 async def _handle_metabase_card(args: MetabaseRunCardArgs, ctx: ConnectorContext) -> dict[str, Any]:

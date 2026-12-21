@@ -32,6 +32,7 @@ from app.models.schemas import (
 )
 from app.orchestrator.runner import resume_failed_run, run_crew_execution
 from app.orchestrator.state import ApprovalDecision, RunStatus
+from app.workflows.domain_workflows import DOMAIN_WORKFLOW_DEFINITIONS
 
 router = APIRouter(prefix="/api/v1", tags=["runs"])
 
@@ -158,6 +159,18 @@ async def create_run(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=exc.errors(),
             ) from exc
+    elif body.workflow_id in DOMAIN_WORKFLOW_DEFINITIONS:
+        domain_schema = DOMAIN_WORKFLOW_DEFINITIONS[body.workflow_id]["schema"]
+        try:
+            clean_payload = domain_schema.model_validate(body.input_payload).model_dump()
+        except ValidationError:
+            try:
+                clean_payload = IncidentTriggerPayload.model_validate(body.input_payload).model_dump()
+            except ValidationError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=exc.errors(),
+                ) from exc
     else:
         clean_payload = body.input_payload
 

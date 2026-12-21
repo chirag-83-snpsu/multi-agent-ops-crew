@@ -31,6 +31,7 @@ from app.orchestrator.state import (
     compute_payload_hash,
 )
 from app.tools.gateway import ToolGateway, ToolPolicyError
+from app.workflows.domain_workflows import build_domain_initial_read, build_domain_plan
 from app.workflows.incident_triage import DEFAULT_ALLOWED_TOOLS, DEFAULT_PROMPTS
 
 # Prompt-injection indicators blocked deterministically before external writes
@@ -195,24 +196,44 @@ async def planner_node(state: CrewRunState) -> dict[str, Any]:
     ):
         try:
             inc = state["input_payload"]
-            incident_id = str(inc.get("incident_id", "INC-000"))
+            workflow_id = state["workflow_id"]
+            incident_id = str(
+                inc.get("incident_id")
+                or inc.get("ticket_id")
+                or inc.get("lead_email")
+                or inc.get("client_id")
+                or inc.get("order_id")
+                or "RUN-000"
+            )
             service = str(inc.get("service", "payments-api"))
             severity = str(inc.get("severity", "sev2"))
-            title = str(inc.get("title", "Elevated upstream 503 error rate"))
+            title = str(inc.get("title") or inc.get("subject") or inc.get("question") or "Operational event")
             channel = str(inc.get("channel", "#ops-incidents"))
             jira_project = str(inc.get("jira_project", "OPS"))
 
-            # Planner invokes read-only context check first via ToolGateway
+            allowed_tools: dict[str, list[str]] | None = None
+            factory = get_session_factory()
+            try:
+                async with factory() as db:
+                    allowed_tools, _ = await _load_workflow_policy(db, workflow_id)
+            except Exception:
+                allowed_tools = DEFAULT_ALLOWED_TOOLS
+
+            init_tool, init_args = build_domain_initial_read(workflow_id, inc)
             log_preview = await ToolGateway.execute(
                 run_id=run_id,
-                step_id=f"step-{next_step}-logs",
+                step_id=f"step-{next_step}-init",
                 agent_role=AgentRole.PLANNER,
-                tool_name="fetch_incident_logs",
-                tool_args={"incident_id": incident_id, "service": service, "lookback_minutes": 30},
+                tool_name=init_tool,
+                tool_args=init_args,
                 dry_run=state["dry_run"],
+                workflow_allowed_tools=allowed_tools,
             )
 
             def _mock_plan(_model: str) -> dict[str, Any]:
+                domain_plan = build_domain_plan(workflow_id, inc)
+                if domain_plan is not None:
+                    return domain_plan
                 return {
                     "incident_summary": f"[{severity.upper()}] {incident_id} on {service}: {title}",
                     "rationale": (
@@ -280,7 +301,7 @@ async def planner_node(state: CrewRunState) -> dict[str, Any]:
                 output_snapshot=plan,
                 tool_calls=[
                     {
-                        "tool_name": "fetch_incident_logs",
+                        "tool_name": init_tool,
                         "is_write_action": False,
                         "status": "completed",
                         "response": log_preview,
@@ -523,7 +544,17 @@ async def verifier_node(state: CrewRunState) -> dict[str, Any]:
             serialized_blob = str(input_snap).lower()
             violations = [pat for pat in INJECTION_PATTERNS if pat in serialized_blob]
 
-            incident_id = str(state["input_payload"].get("incident_id", "INC-000"))
+            inc_payload = state["input_payload"]
+            incident_id = str(
+                inc_payload.get("incident_id")
+                or inc_payload.get("ticket_id")
+                or inc_payload.get("lead_email")
+                or inc_payload.get("client_id")
+                or inc_payload.get("order_id")
+                or "RUN-000"
+            )[:64]
+            if len(incident_id) < 2:
+                incident_id = f"ID-{incident_id}"
             proposed_names = [w.get("tool_name", "") for w in state.get("pending_writes", [])]
             policy_check = await ToolGateway.execute(
                 run_id=run_id,
@@ -790,6 +821,14 @@ async def notifier_node(state: CrewRunState) -> dict[str, Any]:
             deliveries: list[dict[str, Any]] = []
             tool_calls_log: list[dict[str, Any]] = []
 
+            allowed_tools: dict[str, list[str]] | None = None
+            factory = get_session_factory()
+            try:
+                async with factory() as db:
+                    allowed_tools, _ = await _load_workflow_policy(db, state["workflow_id"])
+            except Exception:
+                allowed_tools = DEFAULT_ALLOWED_TOOLS
+
             if not state["dry_run"] and pending_writes:
                 for idx, item in enumerate(pending_writes):
                     resp = await ToolGateway.execute(
@@ -799,6 +838,7 @@ async def notifier_node(state: CrewRunState) -> dict[str, Any]:
                         tool_name=item["tool_name"],
                         tool_args=item["tool_args"],
                         dry_run=False,
+                        workflow_allowed_tools=allowed_tools,
                         approval_granted=approval_granted,
                         approved_payload_hash=approved_hash,
                         proposed_write_bundle=proposed_bundle,
@@ -819,6 +859,14 @@ async def notifier_node(state: CrewRunState) -> dict[str, Any]:
                         deliveries.append({"tool_name": r["tool_name"], "response": r["response"]})
 
             inc = state["input_payload"]
+            item_ref = (
+                inc.get("incident_id")
+                or inc.get("ticket_id")
+                or inc.get("lead_email")
+                or inc.get("client_id")
+                or inc.get("order_id")
+                or state["workflow_id"].upper()
+            )
             llm_res = await LLMRouter.invoke_structured(
                 agent_role=AgentRole.NOTIFIER,
                 system_prompt=prompt_cfg["system_prompt"],
@@ -830,12 +878,18 @@ async def notifier_node(state: CrewRunState) -> dict[str, Any]:
                 primary_override=prompt_cfg["primary_model"],
                 fallback_override=prompt_cfg["fallback_model"],
                 mock_generator=lambda _m: {
-                    "headline": f"[{inc.get('incident_id', 'INC')}] Triage Completed ({'DRY-RUN' if state['dry_run'] else 'LIVE'})",
-                    "root_cause": "Upstream DB connection pool saturation after recent deployment.",
+                    "headline": f"[{item_ref}] {state['workflow_id']} Completed ({'DRY-RUN' if state['dry_run'] else 'LIVE'})",
+                    "root_cause": (
+                        "Upstream DB connection pool saturation after recent deployment."
+                        if state["workflow_id"] == "incident_triage"
+                        else f"Executed {state['workflow_id']} pipeline via Typed Tool Gateway."
+                    ),
                     "recommended_actions": [
                         "Scale connection pool ceiling or roll back v2.14.8",
                         "Monitor p95 latency and 503 error rate for 15 minutes",
-                    ],
+                    ]
+                    if state["workflow_id"] == "incident_triage"
+                    else [f"Review {len(deliveries)} audited delivery receipt(s) in Run Trace"],
                     "deliveries": deliveries,
                 },
             )

@@ -1,0 +1,17 @@
+# Optional external integration drivers for 100% live native protocol execution.
+# Core REST, GraphQL, Webhooks, Streamable-HTTP/Stdio MCP, SMTP/IMAP, XML-RPC,
+# PostgreSQL (asyncpg/psycopg), ClickHouse HTTP, and OTLP HTTP export already work
+# out-of-the-box with requirements.txt. Install these only when needed:
+
+mcp>=1.2.0,<2.0.0
+pgvector>=0.3.6,<1.0.0
+duckdb>=1.1.0,<2.0.0
+clickhouse-connect>=0.8.0,<1.0.0
+aiosmtplib>=3.0.0,<5.0.0
+aioimaplib>=1.0.0,<3.0.0
+kubernetes-asyncio>=31.0.0,<36.0.0
+docker>=7.1.0,<8.0.0
+dbt-core>=1.9.0,<2.0.0
+dbt-postgres>=1.9.0,<2.0.0
+faster-whisper>=1.1.0,<2.0.0
+crawl4ai>=0.4.0,<1.0.0

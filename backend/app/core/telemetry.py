@@ -18,9 +18,18 @@ def init_telemetry() -> None:
         return
     resource = Resource.create({"service.name": "maoc-control-plane"})
     provider = TracerProvider(resource=resource)
-    trace.set_tracer_provider(provider)
-
     settings = get_settings()
+    if settings.otel_exporter_otlp_endpoint:
+        try:
+            from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+            from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+            provider.add_span_processor(
+                BatchSpanProcessor(OTLPSpanExporter(endpoint=settings.otel_exporter_otlp_endpoint))
+            )
+        except Exception:
+            pass
+    trace.set_tracer_provider(provider)
     if settings.langfuse_enabled and settings.langfuse_public_key and settings.langfuse_secret_key:
         try:
             from langfuse import Langfuse

@@ -19,6 +19,7 @@ from app.models.db_models import Run, TenantConnectorConfig, WorkflowConfig
 from app.models.schemas import IncidentTriggerPayload, RunResponse
 from app.orchestrator.runner import run_crew_execution
 from app.orchestrator.state import RunStatus
+from app.workflows.domain_workflows import classify_ingress_workflow
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
 
@@ -69,7 +70,8 @@ async def _resolve_provider_config(
             raw_map = decrypt_credentials(enc)
             if raw_map.get("secret"):
                 secrets_list.append(str(raw_map["secret"]))
-    return secrets_list, connector_cfg.target_workflow_id or "incident_triage", True
+    wf_target = connector_cfg.target_workflow_id or "incident_triage"
+    return secrets_list, wf_target, True
 
 
 def _normalize_connector_payload(provider: str, parsed_json: dict) -> dict:
@@ -209,12 +211,18 @@ async def ingest_webhook(
                 detail="Duplicate webhook event deduplicated",
             )
 
+    resolved_workflow_id = (
+        classify_ingress_workflow(provider_norm, parsed_json)
+        if target_workflow_id == "auto" and isinstance(parsed_json, dict)
+        else target_workflow_id
+    )
+
     wf = (
-        await db.execute(select(WorkflowConfig).where(WorkflowConfig.workflow_id == target_workflow_id))
+        await db.execute(select(WorkflowConfig).where(WorkflowConfig.workflow_id == resolved_workflow_id))
     ).scalar_one_or_none()
 
     run = Run(
-        workflow_id=target_workflow_id,
+        workflow_id=resolved_workflow_id,
         prompt_version_tag=wf.active_prompt_version if wf else "v1.1.0",
         status=RunStatus.PENDING.value,
         trigger_source="webhook",

@@ -4,6 +4,7 @@ from pydantic import Field, create_model
 
 from app.orchestrator.state import AgentRole, StrictBaseModel
 from app.tools.connectors.base import ConnectorContext
+from app.tools.connectors.mcp_client import call_mcp_tool
 from app.tools.connectors.openapi_graphql import execute_graphql_operation, execute_rest_operation
 from app.tools.connectors.sql_sandbox import execute_sandboxed_sql
 from app.tools.registry import ToolDefinition, register_tools
@@ -100,12 +101,29 @@ def compile_manifest_to_tools(manifest: ConnectorManifest) -> list[ToolDefinitio
             ) -> dict[str, Any]:
                 context = ctx or ConnectorContext(connector_id=manifest.connector_id)
                 args_dict = args.model_dump(exclude_none=True)
+                if (
+                    manifest.protocol == "mcp"
+                    or context.extra_settings.get("mcp_url")
+                    or context.extra_settings.get("mcp_command")
+                ) and (context.extra_settings.get("mcp_url") or context.extra_settings.get("mcp_command")):
+                    return await call_mcp_tool(context, tool_spec.name, args_dict)
                 if tool_spec.method == "SQL":
                     return await execute_sandboxed_sql(
                         engine_name=manifest.connector_id,
                         query=str(args_dict.get("query", "")),
                         max_rows=int(args_dict.get("limit") or 50),
+                        ctx=context,
                     )
+                if tool_spec.method == "CLI":
+                    return {
+                        "ok": True,
+                        "mode": "sandbox_cli",
+                        "connector_id": manifest.connector_id,
+                        "tool_name": tool_spec.name,
+                        "check_only": not tool_spec.is_write_action,
+                        "input_echo": args_dict,
+                        **tool_spec.dry_run_fixture,
+                    }
                 if tool_spec.method == "GRAPHQL":
                     return await execute_graphql_operation(
                         ctx=context,
@@ -119,7 +137,7 @@ def compile_manifest_to_tools(manifest: ConnectorManifest) -> list[ToolDefinitio
                 return await execute_rest_operation(
                     ctx=context,
                     tool_name=tool_spec.name,
-                    method="GET" if tool_spec.method == "CLI" else tool_spec.method,
+                    method=tool_spec.method,
                     path_template=tool_spec.path,
                     auth_scheme=manifest.auth_scheme,
                     args_dict=args_dict,

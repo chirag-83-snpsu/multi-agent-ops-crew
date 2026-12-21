@@ -91,11 +91,12 @@ class Settings(BaseSettings):
     g07_fatigue_cap_per_hour: int = 10
     refund_hitl_threshold_usd: float = 100.0
 
-    # Langfuse Observability
+    # Langfuse & OpenTelemetry Observability
     langfuse_enabled: bool = False
     langfuse_host: str = "http://localhost:3001"
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
+    otel_exporter_otlp_endpoint: str = ""
 
     # Seed Demo Users (Development Only)
     seed_demo_users: bool = True

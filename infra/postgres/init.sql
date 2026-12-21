@@ -1,5 +1,7 @@
--- PostgreSQL 16 Initialization for Multi Agent Ops Crew
--- Creates least-privilege runtime role (maoc_app) and separate Langfuse DB.
+-- PostgreSQL 16 + pgvector Initialization for Multi Agent Ops Crew
+-- Creates least-privilege runtime role (maoc_app), vector extension, and separate Langfuse DB.
+
+CREATE EXTENSION IF NOT EXISTS vector;
 
 DO $$
 BEGIN

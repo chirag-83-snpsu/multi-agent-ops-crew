@@ -98,3 +98,52 @@ services:
     restart: unless-stopped
     ports:
       - "3109:3000"
+
+  zammad:
+    image: ghcr.io/zammad/zammad-docker-compose:latest
+    container_name: maoc-zammad
+    profiles: ["support"]
+    restart: unless-stopped
+    ports:
+      - "3110:8080"
+
+  gitlab-ce:
+    image: gitlab/gitlab-ce:latest
+    container_name: maoc-gitlab
+    profiles: ["devops"]
+    restart: unless-stopped
+    ports:
+      - "3111:80"
+
+  glitchtip:
+    image: glitchtip/glitchtip:latest
+    container_name: maoc-glitchtip
+    profiles: ["observability"]
+    restart: unless-stopped
+    ports:
+      - "3112:8000"
+
+  invoice-ninja:
+    image: invoiceninja/invoiceninja:5
+    container_name: maoc-invoice-ninja
+    profiles: ["finance"]
+    restart: unless-stopped
+    ports:
+      - "3113:80"
+
+  calcom:
+    image: calcom/cal.com:latest
+    container_name: maoc-calcom
+    profiles: ["contracts"]
+    restart: unless-stopped
+    ports:
+      - "3114:3000"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: maoc-mailpit
+    profiles: ["wave1", "comms"]
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
