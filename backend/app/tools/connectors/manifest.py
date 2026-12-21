@@ -3,7 +3,7 @@ from typing import Any, Literal
 from pydantic import Field, create_model
 
 from app.orchestrator.state import AgentRole, StrictBaseModel
-from app.tools.connectors.base import ConnectorContext
+from app.tools.connectors.base import ConnectorContext, http_jsonrpc_request
 from app.tools.connectors.mcp_client import call_mcp_tool
 from app.tools.connectors.openapi_graphql import execute_graphql_operation, execute_rest_operation
 from app.tools.connectors.sql_sandbox import execute_sandboxed_sql
@@ -21,7 +21,7 @@ class ManifestFieldSpec(StrictBaseModel):
 class ManifestToolSpec(StrictBaseModel):
     name: str = Field(min_length=2, max_length=128, pattern=r"^[a-z0-9_]+$")
     description: str = Field(min_length=3, max_length=500)
-    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE", "GRAPHQL", "SQL", "CLI"] = "GET"
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE", "GRAPHQL", "SQL", "CLI", "JSONRPC"] = "GET"
     path: str = Field(default="/", max_length=512)
     graphql_query: str = Field(default="", max_length=8000)
     is_write_action: bool = False
@@ -49,7 +49,16 @@ class ConnectorManifest(StrictBaseModel):
     category_name: str = Field(min_length=2, max_length=128)
     license: str = Field(min_length=2, max_length=64)
     protocol: Literal["rest", "graphql", "mcp", "sql", "smtp_imap", "webhook", "cli", "xmlrpc"]
-    auth_scheme: Literal["bearer", "basic", "api_key_header", "query_key", "hmac_webhook", "none"] = "bearer"
+    auth_scheme: Literal[
+        "bearer",
+        "basic",
+        "api_key_header",
+        "frappe_token",
+        "oauth2_client_credentials",
+        "query_key",
+        "hmac_webhook",
+        "none",
+    ] = "bearer"
     healthcheck_path: str = Field(default="/health", max_length=256)
     mapped_agents: list[str] = Field(default_factory=list)
     guardrails: list[str] = Field(default_factory=lambda: ["G-01"])
@@ -124,6 +133,26 @@ def compile_manifest_to_tools(manifest: ConnectorManifest) -> list[ToolDefinitio
                         "input_echo": args_dict,
                         **tool_spec.dry_run_fixture,
                     }
+                if tool_spec.method == "JSONRPC" or manifest.protocol == "xmlrpc":
+                    if not context.base_url:
+                        return {
+                            "ok": True,
+                            "mode": "sandbox",
+                            "connector_id": manifest.connector_id,
+                            "tool_name": tool_spec.name,
+                            "input_echo": args_dict,
+                            **tool_spec.dry_run_fixture,
+                        }
+                    db_name = str(context.credentials.get("database") or context.extra_settings.get("database") or "odoo")
+                    uid = int(context.credentials.get("uid") or context.extra_settings.get("uid") or 2)
+                    secret = str(context.credentials.get("api_key") or context.credentials.get("password") or context.credentials.get("token") or "")
+                    return await http_jsonrpc_request(
+                        ctx=context,
+                        path=tool_spec.path or "/jsonrpc",
+                        service="object",
+                        method="execute_kw",
+                        args=[db_name, uid, secret, "crm.lead", "create" if tool_spec.is_write_action else "search_read", [args_dict]],
+                    )
                 if tool_spec.method == "GRAPHQL":
                     return await execute_graphql_operation(
                         ctx=context,
@@ -181,7 +210,15 @@ def generate_manifest_from_openapi(
     category_name: str,
     license_name: str,
     protocol: Literal["rest", "graphql", "mcp", "sql", "webhook"],
-    auth_scheme: Literal["bearer", "basic", "api_key_header", "hmac_webhook", "none"],
+    auth_scheme: Literal[
+        "bearer",
+        "basic",
+        "api_key_header",
+        "frappe_token",
+        "oauth2_client_credentials",
+        "hmac_webhook",
+        "none",
+    ],
     mapped_agents: list[str],
     guardrails: list[str],
     openapi_spec: dict[str, Any] | None = None,

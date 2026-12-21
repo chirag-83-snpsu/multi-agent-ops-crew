@@ -13,6 +13,7 @@ from app.core.security import (
     decode_jwt_token,
     get_current_user,
     get_refresh_cookie,
+    hash_password,
     is_login_locked_out,
     issue_refresh_token,
     record_login_failure,
@@ -21,7 +22,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.db_models import User
-from app.models.schemas import LoginRequest, TokenResponse, UserResponse
+from app.models.schemas import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -36,6 +37,60 @@ def _set_refresh_cookie(response: Response, refresh_token: str, max_age: int) ->
         samesite="strict",
         max_age=max_age,
         path="/api/v1/auth",
+    )
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def register(
+    body: RegisterRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> TokenResponse:
+    """Register a new customer/operator account (least-privilege viewer role by default)."""
+    email_norm = body.email.lower().strip()
+    if "@" not in email_norm or "." not in email_norm.split("@")[-1]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Please provide a valid email address",
+        )
+
+    existing = (
+        await db.execute(select(User).where(User.email == email_norm))
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists",
+        )
+
+    user = User(
+        email=email_norm,
+        password_hash=hash_password(body.password),
+        role="viewer",
+        is_active=True,
+    )
+    db.add(user)
+    await db.flush()
+
+    client_ip = request.client.host if request.client else "unknown"
+    access_token, expires_in = create_access_token(user_id=str(user.id), role=user.role)
+    refresh_token, refresh_ttl = await issue_refresh_token(user_id=str(user.id), role=user.role)
+    _set_refresh_cookie(response, refresh_token, refresh_ttl)
+
+    await record_audit_event(
+        db,
+        actor=f"user:{user.email}",
+        event_type="auth.register",
+        payload={"user_id": str(user.id), "role": user.role, "ip": client_ip},
+    )
+    await db.commit()
+    await db.refresh(user)
+
+    return TokenResponse(
+        access_token=access_token,
+        expires_in=expires_in,
+        user=UserResponse.model_validate(user),
     )
 
 

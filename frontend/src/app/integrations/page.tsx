@@ -23,6 +23,29 @@ const CATEGORY_LABELS: Record<number, string> = {
   10: "10 // Contracts, HR & Intel",
 };
 
+const CATEGORY_DEFAULT_WORKFLOW: Record<number, string> = {
+  1: "crm_lead_ops",
+  2: "incident_triage",
+  3: "support_triage",
+  4: "incident_triage",
+  5: "incident_triage",
+  6: "incident_triage",
+  7: "finance_ops",
+  8: "ecommerce_refund_ops",
+  9: "data_ops",
+  10: "onboarding_ops",
+};
+
+const WORKFLOW_OPTIONS = [
+  { id: "crm_lead_ops", label: "CRM Lead Enrichment & Routing (Cat 01)" },
+  { id: "support_triage", label: "Customer Support & Helpdesk Triage (Cat 03)" },
+  { id: "incident_triage", label: "Incident Triage & Ops Alerts (Cat 02/04/05/06)" },
+  { id: "finance_ops", label: "Finance & Invoice Reconciliation (Cat 07)" },
+  { id: "ecommerce_refund_ops", label: "E-Commerce Order & Refund Ops (Cat 08)" },
+  { id: "data_ops", label: "Data, SQL & BI Analytics Ops (Cat 09)" },
+  { id: "onboarding_ops", label: "Contracts, Scheduling & Onboarding (Cat 10)" },
+];
+
 export default function IntegrationsDirectoryPage() {
   const { user } = useAuth();
   const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([]);
@@ -45,6 +68,11 @@ export default function IntegrationsDirectoryPage() {
   const [allowInternal, setAllowInternal] = useState(true);
   const [dryRunDefault, setDryRunDefault] = useState(true);
   const [targetWorkflow, setTargetWorkflow] = useState("incident_triage");
+  const [credUsername, setCredUsername] = useState("");
+  const [credApiSecret, setCredApiSecret] = useState("");
+  const [credClientId, setCredClientId] = useState("");
+  const [credClientSecret, setCredClientSecret] = useState("");
+  const [credExtraDb, setCredExtraDb] = useState("");
 
   // Manifest generator form state
   const [genId, setGenId] = useState("custom_oss_app");
@@ -104,13 +132,32 @@ export default function IntegrationsDirectoryPage() {
     setWebhookSecret("");
     setAllowInternal(true);
     setDryRunDefault(true);
-    setTargetWorkflow("incident_triage");
+    setTargetWorkflow(CATEGORY_DEFAULT_WORKFLOW[app.category_number] || "incident_triage");
+    setCredUsername("");
+    setCredApiSecret("");
+    setCredClientId("");
+    setCredClientSecret("");
+    setCredExtraDb("");
   };
 
   const handleCreateInstance = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedApp) return;
     try {
+      const credentials: Record<string, string> = {};
+      if (apiToken) {
+        credentials.token = apiToken;
+        credentials.api_key = apiToken;
+      }
+      if (credUsername) credentials.username = credUsername;
+      if (credApiSecret) {
+        credentials.api_secret = credApiSecret;
+        credentials.password = credApiSecret;
+      }
+      if (credClientId) credentials.client_id = credClientId;
+      if (credClientSecret) credentials.client_secret = credClientSecret;
+      if (credExtraDb) credentials.database = credExtraDb;
+
       await api.createConnectorInstance({
         connector_id: selectedApp.connector_id,
         instance_slug: instanceSlug,
@@ -119,7 +166,7 @@ export default function IntegrationsDirectoryPage() {
         is_enabled: true,
         dry_run_default: dryRunDefault,
         allow_internal_service: allowInternal,
-        credentials: apiToken ? { token: apiToken, api_key: apiToken } : {},
+        credentials,
         webhook_secret_current: webhookSecret,
         target_workflow_id: targetWorkflow,
       });
@@ -420,6 +467,11 @@ export default function IntegrationsDirectoryPage() {
                     <div>
                       <strong>REPLACES:</strong> {app.replaces_saas}
                     </div>
+                    <div>
+                      <strong>AUTH:</strong>{" "}
+                      {String(app.manifest_json?.auth_scheme || "bearer").toUpperCase()} ·{" "}
+                      <strong>PROBE:</strong> {String(app.manifest_json?.healthcheck_path || "/health")}
+                    </div>
                   </div>
                 </div>
 
@@ -454,7 +506,7 @@ export default function IntegrationsDirectoryPage() {
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateInstance}
-            className="bg-white border-4 border-black max-w-lg w-full p-6 space-y-4"
+            className="bg-white border-4 border-black max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-auto"
           >
             <div className="flex items-center justify-between border-b-2 border-black pb-2">
               <h2 className="font-brutal-display text-2xl">CONNECT {selectedApp.name}</h2>
@@ -515,6 +567,61 @@ export default function IntegrationsDirectoryPage() {
                   className="w-full border-2 border-black px-3 py-2"
                 />
               </div>
+              <div>
+                <label className="block font-bold mb-1">TARGET WORKFLOW ROUTE</label>
+                <select
+                  aria-label="Target Workflow Route"
+                  value={targetWorkflow}
+                  onChange={(e) => setTargetWorkflow(e.target.value)}
+                  className="w-full border-2 border-black bg-white px-3 py-2"
+                >
+                  {WORKFLOW_OPTIONS.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      {wf.label}
+                    </option>
+                  ))}
+                  <option value="auto">Auto-Classify via C-01 Router</option>
+                </select>
+              </div>
+              <details className="border-2 border-black p-3 bg-black/5">
+                <summary className="font-bold cursor-pointer uppercase text-[11px]">
+                  EXTRA AUTH CREDENTIALS ({String(selectedApp.manifest_json?.auth_scheme || "bearer").toUpperCase()})
+                </summary>
+                <div className="grid grid-cols-2 gap-2 mt-3">
+                  <input
+                    value={credUsername}
+                    onChange={(e) => setCredUsername(e.target.value)}
+                    placeholder="Username / Email (Basic/Odoo)"
+                    className="border-2 border-black px-2 py-1.5 bg-white"
+                  />
+                  <input
+                    type="password"
+                    value={credApiSecret}
+                    onChange={(e) => setCredApiSecret(e.target.value)}
+                    placeholder="API Secret / Password (Frappe)"
+                    className="border-2 border-black px-2 py-1.5 bg-white"
+                  />
+                  <input
+                    value={credClientId}
+                    onChange={(e) => setCredClientId(e.target.value)}
+                    placeholder="OAuth2 Client ID"
+                    className="border-2 border-black px-2 py-1.5 bg-white"
+                  />
+                  <input
+                    type="password"
+                    value={credClientSecret}
+                    onChange={(e) => setCredClientSecret(e.target.value)}
+                    placeholder="OAuth2 Client Secret"
+                    className="border-2 border-black px-2 py-1.5 bg-white"
+                  />
+                  <input
+                    value={credExtraDb}
+                    onChange={(e) => setCredExtraDb(e.target.value)}
+                    placeholder="Odoo DB Name (optional)"
+                    className="col-span-2 border-2 border-black px-2 py-1.5 bg-white"
+                  />
+                </div>
+              </details>
               <div className="flex items-center gap-4">
                 <label className="flex items-center gap-2">
                   <input

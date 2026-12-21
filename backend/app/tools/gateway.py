@@ -68,17 +68,19 @@ class ToolGateway:
         tool: ToolDefinition,
         dry_run: bool,
         explicit_context: ConnectorContext | None,
+        connector_id_override: str | None = None,
     ) -> ConnectorContext:
+        target_cid = connector_id_override or tool.connector_id or tool.target_system
         if explicit_context is not None:
             return explicit_context
-        if db is None or not tool.connector_id:
-            return ConnectorContext(connector_id=tool.connector_id or tool.target_system, dry_run=dry_run)
+        if db is None or not target_cid:
+            return ConnectorContext(connector_id=target_cid, dry_run=dry_run)
 
         row = (
             await db.execute(
                 select(TenantConnectorConfig)
                 .where(
-                    TenantConnectorConfig.connector_id == tool.connector_id,
+                    TenantConnectorConfig.connector_id == target_cid,
                     TenantConnectorConfig.is_enabled.is_(True),
                 )
                 .order_by(TenantConnectorConfig.created_at.asc())
@@ -86,7 +88,7 @@ class ToolGateway:
             )
         ).scalar_one_or_none()
         if row is None:
-            return ConnectorContext(connector_id=tool.connector_id, dry_run=dry_run)
+            return ConnectorContext(connector_id=target_cid, dry_run=dry_run)
 
         if row.base_url:
             validate_outbound_url(
@@ -231,7 +233,10 @@ class ToolGateway:
         ctx: ConnectorContext | None = None
         if tool.requires_context:
             try:
-                ctx = await cls._resolve_connector_context(db, tool, dry_run, connector_context)
+                cid_override = str(args_dump.get("crm_app")) if args_dump.get("crm_app") else None
+                ctx = await cls._resolve_connector_context(
+                    db, tool, dry_run, connector_context, connector_id_override=cid_override
+                )
             except SSRFBlockedError as exc:
                 reason = f"Connector SSRF policy blocked '{tool_name}': {exc}"
                 await cls._audit_block(db, run_id=run_id, actor=actor, tool_name=tool_name, reason=reason)

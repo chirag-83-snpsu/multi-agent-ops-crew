@@ -118,6 +118,11 @@ class LoginRequest(StrictBaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class RegisterRequest(StrictBaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=8, max_length=256)
+
+
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -338,6 +343,8 @@ class ConnectorTestResponse(BaseModel):
     mode: str
     detail: str
     tested_tools: list[str] = Field(default_factory=list)
+    live_reachable: bool | None = None
+    http_status: int | None = None
 
 
 class ManifestGenerateRequest(StrictBaseModel):
@@ -347,7 +354,15 @@ class ManifestGenerateRequest(StrictBaseModel):
     category_name: str = Field(default="Custom Self-Hosted", min_length=2, max_length=128)
     license: str = Field(default="MIT", min_length=2, max_length=64)
     protocol: Literal["rest", "graphql", "mcp", "sql", "webhook"] = "rest"
-    auth_scheme: Literal["bearer", "basic", "api_key_header", "hmac_webhook", "none"] = "bearer"
+    auth_scheme: Literal[
+        "bearer",
+        "basic",
+        "api_key_header",
+        "frappe_token",
+        "oauth2_client_credentials",
+        "hmac_webhook",
+        "none",
+    ] = "bearer"
     openapi_spec: dict[str, Any] | None = None
     mapped_agents: list[str] = Field(default_factory=lambda: ["D-01", "D-05"])
     guardrails: list[str] = Field(default_factory=lambda: ["G-01", "SETNX", "C-05"])

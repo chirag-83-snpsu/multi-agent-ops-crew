@@ -8,7 +8,8 @@ import type { UserRole } from "@/lib/types";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login, switchDemoRole } = useAuth();
+  const { login, register, switchDemoRole } = useAuth();
+  const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("operator@opscrew.dev");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -19,7 +20,11 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      await login(email, password);
+      if (mode === "register") {
+        await register(email, password);
+      } else {
+        await login(email, password);
+      }
       router.push("/");
     } catch (err) {
       if (err instanceof ApiError) {
@@ -48,11 +53,25 @@ export default function LoginPage() {
   return (
     <main className="min-h-screen bg-[#FF4D00] text-black pt-28 pb-16 px-6 flex items-center justify-center">
       <div className="w-full max-w-lg bg-white border-2 border-black p-8 space-y-6">
-        <div className="border-b-2 border-black pb-4">
-          <div className="font-brutal-mono text-xs uppercase text-black font-bold">
-            [ RBAC CONTROL PLANE // JWT + ARGON2ID ]
+        <div className="border-b-2 border-black pb-4 flex items-center justify-between gap-2">
+          <div>
+            <div className="font-brutal-mono text-xs uppercase text-black font-bold">
+              [ RBAC CONTROL PLANE // JWT + ARGON2ID ]
+            </div>
+            <h1 className="font-brutal-display text-4xl mt-1">
+              {mode === "login" ? "OPERATOR SIGN IN" : "CREATE ACCOUNT"}
+            </h1>
           </div>
-          <h1 className="font-brutal-display text-4xl mt-1">OPERATOR SIGN IN</h1>
+          <button
+            type="button"
+            onClick={() => {
+              setMode(mode === "login" ? "register" : "login");
+              setError(null);
+            }}
+            className="border-2 border-black px-3 py-1.5 font-brutal-mono text-[11px] uppercase font-bold hover:bg-black hover:text-white transition-colors"
+          >
+            {mode === "login" ? "REGISTER NEW USER" : "BACK TO SIGN IN"}
+          </button>
         </div>
 
         {error && (
@@ -89,7 +108,11 @@ export default function LoginPage() {
             disabled={loading}
             className="w-full py-3 rounded-full bg-black text-white uppercase font-bold hover:scale-[1.02] transition-transform disabled:opacity-50"
           >
-            {loading ? "AUTHENTICATING..." : "SIGN IN ->"}
+            {loading
+              ? "AUTHENTICATING..."
+              : mode === "login"
+                ? "SIGN IN ->"
+                : "CREATE ACCOUNT ->"}
           </button>
         </form>
 

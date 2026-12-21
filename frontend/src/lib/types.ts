@@ -218,4 +218,6 @@ export interface ConnectorTestResult {
   mode: string;
   detail: string;
   tested_tools: string[];
+  live_reachable?: boolean | null;
+  http_status?: number | null;
 }

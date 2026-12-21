@@ -48,14 +48,6 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origin_list,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Signature-256", "X-Timestamp"],
-    )
-
     @app.middleware("http")
     async def rate_limit_middleware(request: Request, call_next) -> Response:
         return await api_rate_limit_middleware(request, call_next)
@@ -70,6 +62,15 @@ def create_app() -> FastAPI:
         if settings.app_env == "production":
             response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
         return response
+
+    # Register CORS outermost so 429 rate-limit and error responses still carry CORS headers
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Signature-256", "X-Timestamp"],
+    )
 
     @app.get("/api/v1/health", tags=["health"])
     async def healthcheck() -> dict[str, object]:

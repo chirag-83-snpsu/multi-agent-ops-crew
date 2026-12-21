@@ -19,7 +19,10 @@ from app.models.db_models import Run, TenantConnectorConfig, WorkflowConfig
 from app.models.schemas import IncidentTriggerPayload, RunResponse
 from app.orchestrator.runner import run_crew_execution
 from app.orchestrator.state import RunStatus
-from app.workflows.domain_workflows import classify_ingress_workflow
+from app.workflows.domain_workflows import (
+    DOMAIN_WORKFLOW_DEFINITIONS,
+    classify_ingress_workflow,
+)
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
 
@@ -183,12 +186,35 @@ async def ingest_webhook(
 
     try:
         parsed_json = json.loads(raw_body.decode("utf-8"))
+        resolved_workflow_id = (
+            classify_ingress_workflow(provider_norm, parsed_json)
+            if target_workflow_id == "auto" and isinstance(parsed_json, dict)
+            else target_workflow_id
+        )
         if is_dynamic_connector and isinstance(parsed_json, dict):
-            normalized = _normalize_connector_payload(provider_norm, parsed_json)
-            validated = IncidentTriggerPayload.model_validate(normalized)
+            if resolved_workflow_id in DOMAIN_WORKFLOW_DEFINITIONS:
+                domain_schema = DOMAIN_WORKFLOW_DEFINITIONS[resolved_workflow_id]["schema"]
+                try:
+                    clean_input = domain_schema.model_validate(parsed_json).model_dump()
+                except Exception:
+                    normalized = _normalize_connector_payload(provider_norm, parsed_json)
+                    clean_input = IncidentTriggerPayload.model_validate(normalized).model_dump()
+            else:
+                normalized = _normalize_connector_payload(provider_norm, parsed_json)
+                clean_input = IncidentTriggerPayload.model_validate(normalized).model_dump()
+            dedup_id = str(
+                clean_input.get("incident_id")
+                or clean_input.get("ticket_id")
+                or clean_input.get("lead_email")
+                or clean_input.get("order_id")
+                or clean_input.get("client_id")
+                or clean_input.get("customer_email")
+                or f"{provider_norm}-{int(time.time())}"
+            )
         else:
-            validated = IncidentTriggerPayload.model_validate(parsed_json)
-        scan_prompt_injection(validated.model_dump())
+            clean_input = IncidentTriggerPayload.model_validate(parsed_json).model_dump()
+            dedup_id = str(clean_input["incident_id"])
+        scan_prompt_injection(clean_input)
     except GuardrailViolationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -203,19 +229,13 @@ async def ingest_webhook(
     # Redis SETNX deduplication for dynamic connector events carrying an incident/event ID
     if is_dynamic_connector:
         dedup_ok = await acquire_idempotency_lock(
-            f"webhook:{provider_norm}:{validated.incident_id}", ttl_seconds=300
+            f"webhook:{provider_norm}:{dedup_id}", ttl_seconds=300
         )
         if not dedup_ok:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Duplicate webhook event deduplicated",
             )
-
-    resolved_workflow_id = (
-        classify_ingress_workflow(provider_norm, parsed_json)
-        if target_workflow_id == "auto" and isinstance(parsed_json, dict)
-        else target_workflow_id
-    )
 
     wf = (
         await db.execute(select(WorkflowConfig).where(WorkflowConfig.workflow_id == resolved_workflow_id))
@@ -227,7 +247,7 @@ async def ingest_webhook(
         status=RunStatus.PENDING.value,
         trigger_source="webhook",
         dry_run=False,
-        input_payload=redact_payload(validated.model_dump()),
+        input_payload=redact_payload(clean_input),
         max_steps=wf.max_steps if wf else settings.default_max_steps,
         max_cost_usd=wf.max_cost_usd if wf else Decimal(str(settings.default_max_cost_usd)),
     )
@@ -242,7 +262,7 @@ async def ingest_webhook(
         payload={
             "trigger_source": "webhook",
             "provider": provider_norm,
-            "incident_id": validated.incident_id,
+            "incident_id": dedup_id,
             "prompt_version_tag": run.prompt_version_tag,
         },
     )

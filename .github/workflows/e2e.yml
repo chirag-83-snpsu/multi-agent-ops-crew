@@ -65,6 +65,7 @@ jobs:
           DATABASE_URL: sqlite+aiosqlite:///./maoc_ci_e2e.db
           LLM_MOCK_MODE: "true"
           SEED_DEMO_USERS: "true"
+          API_RATE_LIMIT_PER_MINUTE: "1000"
           CORS_ORIGINS: http://127.0.0.1:3011,http://localhost:3011
           NEXT_PUBLIC_API_BASE_URL: http://127.0.0.1:8011
           NEXT_PUBLIC_ENABLE_DEV_ROLE_SWITCH: "true"
@@ -108,7 +109,13 @@ jobs:
           curl -sf http://127.0.0.1:3011 >/dev/null
 
           cd backend
-          uv run --no-sync python tests/e2e_selenium_suite.py
+          uv run --no-sync python -u tests/e2e_selenium_suite.py || {
+            echo "=== Backend Log Tail ==="
+            tail -n 60 "${{ runner.temp }}/selenium/backend.log" || true
+            echo "=== Frontend Log Tail ==="
+            tail -n 40 "${{ runner.temp }}/selenium/frontend.log" || true
+            exit 1
+          }
 
       - name: Upload Selenium logs and failure screenshot
         if: failure()

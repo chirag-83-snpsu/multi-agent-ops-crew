@@ -11,6 +11,10 @@ import time
 import urllib.request
 
 from selenium import webdriver
+from selenium.common.exceptions import (
+    ElementClickInterceptedException,
+    StaleElementReferenceException,
+)
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -59,25 +63,43 @@ def wait_text(driver: webdriver.Chrome, text: str, timeout: int = 20) -> None:
 
 
 def click_button_containing(driver: webdriver.Chrome, text: str, timeout: int = 15):
-    btn = WebDriverWait(driver, timeout).until(
-        EC.element_to_be_clickable(
-            (By.XPATH, f"//button[contains(normalize-space(.), '{text}')]")
-        )
-    )
-    driver.execute_script("arguments[0].scrollIntoView({block:'center'});", btn)
-    btn.click()
-    return btn
+    def _try_click(d: webdriver.Chrome):
+        try:
+            btn = d.find_element(
+                By.XPATH, f"//button[contains(normalize-space(.), '{text}')]"
+            )
+            if not btn.is_displayed() or not btn.is_enabled():
+                return False
+            d.execute_script("arguments[0].scrollIntoView({block:'center'});", btn)
+            try:
+                btn.click()
+            except ElementClickInterceptedException:
+                d.execute_script("arguments[0].click();", btn)
+            return btn
+        except StaleElementReferenceException:
+            return False
+
+    return WebDriverWait(driver, timeout).until(_try_click)
 
 
 def click_link_containing(driver: webdriver.Chrome, text: str, timeout: int = 15):
-    lnk = WebDriverWait(driver, timeout).until(
-        EC.element_to_be_clickable(
-            (By.XPATH, f"//a[contains(normalize-space(.), '{text}')]")
-        )
-    )
-    driver.execute_script("arguments[0].scrollIntoView({block:'center'});", lnk)
-    lnk.click()
-    return lnk
+    def _try_click(d: webdriver.Chrome):
+        try:
+            lnk = d.find_element(
+                By.XPATH, f"//a[contains(normalize-space(.), '{text}')]"
+            )
+            if not lnk.is_displayed():
+                return False
+            d.execute_script("arguments[0].scrollIntoView({block:'center'});", lnk)
+            try:
+                lnk.click()
+            except ElementClickInterceptedException:
+                d.execute_script("arguments[0].click();", lnk)
+            return lnk
+        except StaleElementReferenceException:
+            return False
+
+    return WebDriverWait(driver, timeout).until(_try_click)
 
 
 def login_with_credentials(driver: webdriver.Chrome, email: str, password: str) -> None:
@@ -181,6 +203,22 @@ def run_all_tests() -> None:
         wait_text(driver, "403 FORBIDDEN // ADMIN ROLE REQUIRED")
         assert_no_unexpected_severe_logs(driver, allow_http_error=True)
 
+        # Self-service user registration (POST /api/v1/auth/register -> Viewer)
+        sign_out_if_logged_in(driver)
+        driver.get(f"{FRONTEND_URL}/login")
+        wait_text(driver, "OPERATOR SIGN IN")
+        click_button_containing(driver, "REGISTER NEW USER")
+        wait_text(driver, "CREATE ACCOUNT")
+        reg_email = driver.find_element(By.CSS_SELECTOR, "input[type='email']")
+        reg_pwd = driver.find_element(By.CSS_SELECTOR, "input[type='password']")
+        reg_email.clear()
+        reg_email.send_keys("selenium.customer@acme.example")
+        reg_pwd.clear()
+        reg_pwd.send_keys("CustomerOps!2026")
+        click_button_containing(driver, "CREATE ACCOUNT ->")
+        WebDriverWait(driver, 15).until(lambda d: d.current_url.rstrip("/") == FRONTEND_URL)
+        wait_text(driver, "VIEWER")
+
         # Sign out & sign in as Admin
         sign_out_if_logged_in(driver)
         login_with_credentials(driver, "admin@opscrew.dev", "AdminOpsCrew!2026")
@@ -210,8 +248,14 @@ def run_all_tests() -> None:
         search_box.send_keys(Keys.BACKSPACE)
         wait_text(driver, "SHOWING 100 APPS")
 
-        # Category filter -> 07 Finance
+        # Category filter -> 01 CRM (Verify all 10 Free CRM Apps & Auth Metadata)
         selects = driver.find_elements(By.TAG_NAME, "select")
+        Select(selects[0]).select_by_value("1")
+        wait_text(driver, "SHOWING 10 APPS")
+        for crm_name in ("Twenty CRM", "EspoCRM", "SuiteCRM", "Frappe CRM", "Odoo Community CRM", "Dolibarr CRM", "Mautic"):
+            wait_text(driver, crm_name)
+
+        # Category filter -> 07 Finance
         Select(selects[0]).select_by_value("7")
         wait_text(driver, "SHOWING 10 APPS")
         wait_text(driver, "Invoice Ninja")
@@ -324,6 +368,28 @@ def run_all_tests() -> None:
         assert_no_unexpected_severe_logs(driver)
         print("  -> PASS")
 
+        # Launch CRM Lead Ops (Category 01 Free CRM) Dry-Run via Run Launcher
+        print("[4b/7] Testing CRM Lead Enrichment Workflow (crm_lead_ops -> Dolibarr CRM)...")
+        driver.get(f"{FRONTEND_URL}/runs/new")
+        wait_text(driver, "LAUNCH BOUNDED CREW RUN")
+        WebDriverWait(driver, 10).until(
+            EC.presence_of_element_located((By.CSS_SELECTOR, "option[value='crm_lead_ops']"))
+        )
+        wf_sel = driver.find_element(By.NAME, "workflow_id")
+        Select(wf_sel).select_by_value("crm_lead_ops")
+        wait_text(driver, "TARGET FREE CRM SYSTEM (CAT 01)")
+        crm_sel = driver.find_element(By.NAME, "crm_app")
+        Select(crm_sel).select_by_value("dolibarr_crm")
+        dry_cb = driver.find_element(By.CSS_SELECTOR, "input[type='checkbox']")
+        if not dry_cb.is_selected():
+            dry_cb.click()
+        click_button_containing(driver, "EXECUTE CREW RUN")
+        WebDriverWait(driver, 15).until(lambda d: "/runs/" in d.current_url and "/runs/new" not in d.current_url)
+        wait_text(driver, "COMPLETED", timeout=25)
+        wait_text(driver, "dolibarr_crm")
+        assert_no_unexpected_severe_logs(driver)
+        print("  -> PASS")
+
         # ------------------------------------------------------------------
         # 5. Live HITL Approval Flow (/runs/new -> /approvals -> COMPLETED)
         # ------------------------------------------------------------------
@@ -360,7 +426,7 @@ def run_all_tests() -> None:
         wait_text(driver, "COMPLETED", timeout=25)
         replay_btns = driver.find_elements(By.XPATH, "//button[contains(., 'REPLAY')]")
         if replay_btns:
-            replay_btns[0].click()
+            click_button_containing(driver, "REPLAY")
             WebDriverWait(driver, 15).until(lambda d: d.current_url != live_run_url)
         assert_no_unexpected_severe_logs(driver)
         print("  -> PASS")
@@ -373,6 +439,7 @@ def run_all_tests() -> None:
         wait_text(driver, "ADMIN SETTINGS")
         wait_text(driver, "COST & LATENCY ANOMALY MONITOR")
         wait_text(driver, "WORKFLOW BUDGETS, QUOTAS & TOOL ALLOW-LISTS")
+        wait_text(driver, "incident_triage")
 
         # Save policy
         click_button_containing(driver, "SAVE POLICY")
@@ -382,6 +449,7 @@ def run_all_tests() -> None:
         click_button_containing(driver, "ISSUE API KEY")
         wait_text(driver, "COPY SECRET ONCE")
         wait_text(driver, "maoc_live_")
+        wait_text(driver, "Created Service API Key")
         click_button_containing(driver, "REVOKE")
         wait_text(driver, "Service API key revoked")
 
@@ -391,8 +459,10 @@ def run_all_tests() -> None:
 
         # Toggle Kill Switch ON then OFF
         click_button_containing(driver, "ACTIVATE EMERGENCY KILL SWITCH")
+        wait_text(driver, "Emergency Kill Switch ACTIVATED")
         wait_text(driver, "CLEAR EMERGENCY KILL SWITCH")
         click_button_containing(driver, "CLEAR EMERGENCY KILL SWITCH")
+        wait_text(driver, "Emergency Kill Switch CLEARED")
         wait_text(driver, "ACTIVATE EMERGENCY KILL SWITCH")
 
         # Verify Audit Events rendered

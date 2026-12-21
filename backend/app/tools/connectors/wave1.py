@@ -8,6 +8,7 @@ from pydantic import Field
 from app.core.guardrails import check_refund_threshold
 from app.orchestrator.state import AgentRole, StrictBaseModel
 from app.tools.connectors.base import ConnectorContext, http_json_request
+from app.tools.connectors.crm import execute_crm_search, execute_crm_upsert
 from app.tools.connectors.mcp_client import call_mcp_tool
 from app.tools.connectors.sql_sandbox import execute_sandboxed_sql
 from app.tools.registry import ToolDefinition, register_tools
@@ -181,36 +182,18 @@ class DocuSealCreateSubmissionArgs(StrictBaseModel):
 
 
 async def _handle_twenty_search(args: TwentySearchLeadsArgs, ctx: ConnectorContext) -> dict[str, Any]:
-    if not ctx.base_url:
-        return {
-            "mode": "sandbox",
-            "connector": "twenty_crm",
-            "query": args.query,
-            "leads": [
-                {"id": "lead-201", "name": "Acme Ops", "email": "ops@acme.example", "stage": "QUALIFIED"}
-            ],
-        }
-    return await http_json_request(
-        ctx=ctx,
-        method="POST",
-        path="/graphql",
-        auth_scheme="bearer",
-        json_body={
-            "query": "query SearchPeople($limit: Int) { people(first: $limit) { edges { node { id name { firstName lastName } } } } }",
-            "variables": {"limit": args.limit},
-        },
-    )
+    return await execute_crm_search("twenty_crm", args.query, args.limit, ctx)
 
 
 async def _handle_twenty_upsert(args: TwentyUpsertLeadArgs, ctx: ConnectorContext) -> dict[str, Any]:
-    if not ctx.base_url:
-        return {"mode": "sandbox", "upserted": True, "email": args.email, "stage": args.stage}
-    return await http_json_request(
+    return await execute_crm_upsert(
+        crm_app="twenty_crm",
+        email=args.email,
+        full_name=args.full_name,
+        company=args.company or "Acme Corp",
+        stage=args.stage,
+        notes="",
         ctx=ctx,
-        method="POST",
-        path="/rest/people",
-        auth_scheme="bearer",
-        json_body=args.model_dump(),
     )
 
 

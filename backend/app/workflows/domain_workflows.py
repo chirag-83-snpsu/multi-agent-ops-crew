@@ -3,6 +3,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from app.orchestrator.state import StrictBaseModel
+from app.tools.connectors.crm import CRMAppId
 from app.tools.registry import compute_tool_schema_hash
 
 
@@ -16,6 +17,7 @@ class SupportTicketPayload(StrictBaseModel):
 
 
 class CrmLeadPayload(StrictBaseModel):
+    crm_app: CRMAppId = "twenty_crm"
     lead_email: str = Field(min_length=3, max_length=255)
     full_name: str = Field(min_length=1, max_length=200)
     company: str = Field(default="Acme Corp", max_length=200)
@@ -54,18 +56,25 @@ class OnboardingOpsPayload(StrictBaseModel):
 DOMAIN_WORKFLOW_DEFINITIONS: dict[str, dict[str, Any]] = {
     "crm_lead_ops": {
         "name": "CRM Lead Enrichment & Routing",
-        "description": "Deduplicates inbound leads across Twenty/EspoCRM/Mautic and stages outreach behind G-08/C-05.",
+        "description": "Deduplicates & upserts leads across all 10 Free OSS CRMs (Twenty, Espo, Suite, Frappe, Odoo, Dolibarr, Krayin, CiviCRM, Monica, Mautic) behind G-08/C-05.",
         "schema": CrmLeadPayload,
         "allowed_tools": {
-            "planner": ["twenty_search_leads", "espocrm_get_account"],
+            "planner": ["crm_search_records", "twenty_search_leads", "espocrm_get_account"],
             "executor": [
+                "crm_search_records",
+                "crm_upsert_record",
                 "twenty_search_leads",
                 "espocrm_get_account",
                 "twenty_upsert_lead",
                 "espocrm_enrich_lead",
             ],
-            "verifier": ["twenty_search_leads", "check_policy_rules"],
-            "notifier": ["twenty_upsert_lead", "mattermost_post_message", "postal_send_reply"],
+            "verifier": ["crm_search_records", "twenty_search_leads", "check_policy_rules"],
+            "notifier": [
+                "crm_upsert_record",
+                "twenty_upsert_lead",
+                "mattermost_post_message",
+                "postal_send_reply",
+            ],
         },
         "prompts": {
             "planner": "You are the CRM Revenue Ops Planner (D-15/D-16). Deduplicate leads in Twenty/EspoCRM first and stage CRM updates behind C-05 HITL.",
@@ -193,7 +202,8 @@ def build_domain_initial_read(workflow_id: str, payload: dict[str, Any]) -> tupl
         return "chatwoot_get_conversation", {"account_id": 1, "conversation_id": conv_id}
     if workflow_id == "crm_lead_ops":
         q = str(payload.get("lead_email") or payload.get("company") or payload.get("service") or "acme")
-        return "twenty_search_leads", {"query": q[:120], "limit": 10}
+        crm_app = str(payload.get("crm_app") or "twenty_crm")
+        return "crm_search_records", {"crm_app": crm_app, "query": q[:120], "limit": 10}
     if workflow_id == "finance_ops":
         return "pg_readonly_query", {"query": "SELECT id, status FROM runs ORDER BY created_at DESC", "limit": 10}
     if workflow_id == "ecommerce_refund_ops":
@@ -244,29 +254,33 @@ def build_domain_plan(workflow_id: str, payload: dict[str, Any]) -> dict[str, An
         }
 
     if workflow_id == "crm_lead_ops":
+        crm_app = str(payload.get("crm_app") or "twenty_crm")
         email = str(payload.get("lead_email") or "lead@acme.example")
         name = str(payload.get("full_name") or payload.get("title") or "New Prospect")
         company = str(payload.get("company") or payload.get("service") or "Acme Corp")
+        stage = str(payload.get("stage") or "QUALIFIED")
         return {
-            "incident_summary": f"[CRM] Enrich & route lead {name} ({company})",
-            "rationale": "Verify EspoCRM/Twenty CRM state first and stage lead upsert behind C-05 HITL.",
+            "incident_summary": f"[CRM:{crm_app}] Enrich & route lead {name} ({company})",
+            "rationale": f"Verify {crm_app} CRM records first and stage lead upsert behind C-05 HITL.",
             "tasks": [
                 {
                     "task_id": "t1",
-                    "description": f"Search Twenty CRM leads for {company}",
-                    "tool_name": "twenty_search_leads",
-                    "tool_args": {"query": company[:120], "limit": 5},
+                    "description": f"Search {crm_app} CRM leads for {company}",
+                    "tool_name": "crm_search_records",
+                    "tool_args": {"crm_app": crm_app, "query": company[:120], "limit": 5},
                     "is_write_action": False,
                 },
                 {
                     "task_id": "t2",
-                    "description": f"Upsert qualified lead {email} in Twenty CRM",
-                    "tool_name": "twenty_upsert_lead",
+                    "description": f"Upsert qualified lead {email} in {crm_app}",
+                    "tool_name": "crm_upsert_record",
                     "tool_args": {
+                        "crm_app": crm_app,
                         "email": email,
                         "full_name": name,
                         "company": company,
-                        "stage": "QUALIFIED",
+                        "stage": stage,
+                        "notes": f"Routed via {workflow_id}",
                     },
                     "is_write_action": True,
                 },
@@ -408,7 +422,23 @@ def classify_ingress_workflow(provider: str, payload: dict[str, Any]) -> str:
         return "support_triage"
     if any(k in blob for k in ("woocommerce", "medusa", "saleor", "refund", "order_id")):
         return "ecommerce_refund_ops"
-    if any(k in blob for k in ("twenty", "espocrm", "suitecrm", "mautic", "lead_email", "crm")):
+    if any(
+        k in blob
+        for k in (
+            "twenty",
+            "espocrm",
+            "suitecrm",
+            "frappe",
+            "odoo",
+            "dolibarr",
+            "krayin",
+            "civicrm",
+            "monica",
+            "mautic",
+            "lead_email",
+            "crm",
+        )
+    ):
         return "crm_lead_ops"
     if any(k in blob for k in ("invoice", "akaunting", "lago", "billing", "payment")):
         return "finance_ops"

@@ -114,6 +114,11 @@ export async function apiFetch<T>(
 }
 
 export const api = {
+  register: (email: string, password: string) =>
+    apiFetch<TokenResponse>("/api/v1/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
   login: (email: string, password: string) =>
     apiFetch<TokenResponse>("/api/v1/auth/login", {
       method: "POST",

@@ -1,5 +1,6 @@
 from typing import Any
 
+from app.tools.connectors.crm import register_crm_tools
 from app.tools.connectors.manifest import (
     ConnectorManifest,
     ManifestFieldSpec,
@@ -8,6 +9,87 @@ from app.tools.connectors.manifest import (
     register_manifest,
 )
 from app.tools.connectors.wave1 import register_wave1_tools
+
+CATEGORY_DEFAULT_WORKFLOW: dict[int, str] = {
+    1: "crm_lead_ops",
+    2: "incident_triage",
+    3: "support_triage",
+    4: "incident_triage",
+    5: "incident_triage",
+    6: "incident_triage",
+    7: "finance_ops",
+    8: "ecommerce_refund_ops",
+    9: "data_ops",
+    10: "onboarding_ops",
+}
+
+# Real self-hosted API paths, healthcheck endpoints, and authentication schemes
+# Tuple: (auth_scheme, healthcheck_path, read_path, write_path)
+APP_RUNTIME_PROFILES: dict[str, tuple[str, str, str, str]] = {
+    # Cat 01: All 10 Free CRM Apps
+    "twenty_crm": ("bearer", "/healthz", "/graphql", "/rest/people"),
+    "espocrm": ("api_key_header", "/api/v1/App/user", "/api/v1/Lead", "/api/v1/Lead"),
+    "suitecrm": ("oauth2_client_credentials", "/Api/V8/meta/modules", "/Api/V8/module/Leads", "/Api/V8/module"),
+    "frappe_crm": ("frappe_token", "/api/method/ping", "/api/resource/CRM Lead", "/api/resource/CRM Lead"),
+    "odoo_crm": ("basic", "/web/health", "/jsonrpc", "/jsonrpc"),
+    "dolibarr_crm": ("api_key_header", "/api/index.php/status", "/api/index.php/thirdparties", "/api/index.php/thirdparties"),
+    "krayin_crm": ("bearer", "/api/v1/leads", "/api/v1/leads", "/api/v1/leads"),
+    "civicrm": ("api_key_header", "/civicrm/ajax/api4/System/check", "/civicrm/ajax/api4/Contact/get", "/civicrm/ajax/api4/Contact/create"),
+    "monica_crm": ("bearer", "/api/me", "/api/contacts", "/api/contacts"),
+    "mautic": ("oauth2_client_credentials", "/api/contacts?limit=1", "/api/contacts", "/api/contacts/new"),
+    # Cat 02-10 Core OSS Profiles
+    "telegram_bot": ("none", "/getMe", "/getUpdates", "/sendMessage"),
+    "mattermost": ("bearer", "/api/v4/system/ping", "/api/v4/channels", "/api/v4/posts"),
+    "rocketchat": ("bearer", "/api/v1/info", "/api/v1/channels.list", "/api/v1/chat.postMessage"),
+    "matrix_synapse": ("bearer", "/_matrix/client/versions", "/_matrix/client/v3/sync", "/_matrix/client/v3/rooms/{room_id}/send/m.room.message"),
+    "zulip": ("basic", "/api/v1/server_settings", "/api/v1/messages", "/api/v1/messages"),
+    "ntfy": ("bearer", "/v1/health", "/v1/account", "/"),
+    "gotify": ("api_key_header", "/health", "/message", "/message"),
+    "listmonk": ("basic", "/api/health", "/api/subscribers", "/api/tx"),
+    "chatwoot": ("api_key_header", "/api", "/api/v1/accounts/1/conversations", "/api/v1/accounts/1/conversations/{conversation_id}/messages"),
+    "zammad": ("bearer", "/api/v1/tickets?per_page=1", "/api/v1/tickets", "/api/v1/tickets"),
+    "freescout": ("api_key_header", "/api/conversations", "/api/conversations", "/api/conversations/{id}/threads"),
+    "osticket": ("api_key_header", "/api/tickets.json", "/api/tickets.json", "/api/tickets.json"),
+    "discourse": ("api_key_header", "/srv/status", "/latest.json", "/posts.json"),
+    "gitlab_ce": ("api_key_header", "/-/health", "/api/v4/projects", "/api/v4/projects/{project_id}/issues"),
+    "gitea": ("bearer", "/api/v1/version", "/api/v1/repos/search", "/api/v1/repos/{owner}/{repo}/pulls"),
+    "forgejo": ("bearer", "/api/v1/version", "/api/v1/repos/search", "/api/v1/repos/{owner}/{repo}/issues"),
+    "jenkins": ("basic", "/api/json", "/api/json", "/job/{job}/build"),
+    "coolify": ("bearer", "/api/v1/healthcheck", "/api/v1/applications", "/api/v1/deploy"),
+    "argocd": ("bearer", "/healthz", "/api/v1/applications", "/api/v1/applications/{name}/sync"),
+    "prometheus": ("none", "/-/healthy", "/api/v1/query_range", "/-/reload"),
+    "grafana_oss": ("bearer", "/api/health", "/api/search", "/api/annotations"),
+    "grafana_loki": ("none", "/ready", "/loki/api/v1/query_range", "/loki/api/v1/push"),
+    "uptime_kuma": ("bearer", "/metrics", "/metrics", "/api/push"),
+    "signoz": ("bearer", "/api/v1/health", "/api/v1/services", "/api/v1/rules"),
+    "glitchtip": ("bearer", "/_health/", "/api/0/issues/", "/api/0/issues/"),
+    "goalert": ("bearer", "/health", "/api/graphql", "/api/graphql"),
+    "plane": ("api_key_header", "/api/v1/workspaces/", "/api/v1/workspaces/", "/api/v1/workspaces/"),
+    "openproject": ("basic", "/api/v3", "/api/v3/projects", "/api/v3/work_packages"),
+    "bookstack": ("api_key_header", "/api/docs", "/api/search", "/api/pages"),
+    "nextcloud": ("basic", "/status.php", "/ocs/v2.php/cloud/capabilities", "/remote.php/dav"),
+    "invoice_ninja": ("api_key_header", "/api/v1/ping", "/api/v1/invoices", "/api/v1/invoices"),
+    "akaunting": ("basic", "/api/ping", "/api/invoices", "/api/invoices"),
+    "bigcapital": ("bearer", "/api/health", "/api/sales/invoices", "/api/sales/invoices"),
+    "erpnext_accounting": ("frappe_token", "/api/method/ping", "/api/resource/Sales Invoice", "/api/resource/Sales Invoice"),
+    "lago": ("bearer", "/health", "/api/v1/invoices", "/api/v1/events"),
+    "woocommerce": ("basic", "/wp-json/wc/v3/system_status", "/wp-json/wc/v3/orders", "/wp-json/wc/v3/orders/{order_id}/refunds"),
+    "medusajs": ("bearer", "/health", "/admin/orders", "/admin/orders/{id}/refund"),
+    "saleor": ("bearer", "/graphql/", "/graphql/", "/graphql/"),
+    "inventree": ("bearer", "/api/", "/api/stock/", "/api/order/po/"),
+    "karrio": ("api_key_header", "/health", "/v1/trackers", "/v1/shipments"),
+    "metabase": ("api_key_header", "/api/health", "/api/card", "/api/card/{card_id}/query"),
+    "apache_superset": ("bearer", "/health", "/api/v1/chart/", "/api/v1/chart/{id}/data/"),
+    "nocodb": ("api_key_header", "/api/v1/health", "/api/v2/tables", "/api/v2/tables"),
+    "baserow": ("bearer", "/api/_health/", "/api/database/rows/table/{id}/", "/api/database/rows/table/{id}/"),
+    "apache_airflow": ("basic", "/health", "/api/v1/dags", "/api/v1/dags/{dag_id}/dagRuns"),
+    "matomo": ("query_key", "/index.php?module=API&method=API.getMatomoVersion&format=JSON", "/index.php", "/index.php"),
+    "calcom": ("bearer", "/api/health", "/api/v1/bookings", "/api/v1/bookings"),
+    "docuseal": ("api_key_header", "/api/templates", "/api/templates", "/api/submissions"),
+    "documenso": ("bearer", "/api/v1/documents", "/api/v1/documents", "/api/v1/documents"),
+    "formbricks": ("api_key_header", "/api/v1/management/surveys", "/api/v1/management/responses", "/api/v1/management/surveys"),
+    "horilla_hrms": ("bearer", "/api/v1/employee/employees/", "/api/v1/employee/employees/", "/api/v1/payroll/"),
+}
 
 CATEGORIES: dict[int, tuple[str, str]] = {
     1: ("CRM, Sales & Lead Automation", "Salesforce, HubSpot, Pipedrive"),
@@ -144,16 +226,30 @@ def build_manifest_for_spec(
     """Build a strict declarative ConnectorManifest for any catalog entry."""
     _num, cid, cat, name, lic, proto, _wave, agents, guardrails, use_case = spec
     cat_name, _replaces = CATEGORIES[cat]
+    default_wf = CATEGORY_DEFAULT_WORKFLOW.get(cat, "incident_triage")
+    auth_scheme, health_path, read_path, write_path = APP_RUNTIME_PROFILES.get(
+        cid,
+        (
+            "bearer",
+            "/health",
+            "/graphql" if proto == "graphql" else "/api/v1/records",
+            "/graphql" if proto == "graphql" else "/api/v1/actions",
+        ),
+    )
 
-    read_method = "SQL" if proto == "sql" else ("GRAPHQL" if proto == "graphql" else ("CLI" if proto == "cli" else "GET"))
-    write_method = "GRAPHQL" if proto == "graphql" else "POST"
+    read_method = (
+        "SQL"
+        if proto == "sql"
+        else ("JSONRPC" if proto == "xmlrpc" else ("GRAPHQL" if proto == "graphql" else ("CLI" if proto == "cli" else "GET")))
+    )
+    write_method = "JSONRPC" if proto == "xmlrpc" else ("GRAPHQL" if proto == "graphql" else "POST")
 
     tools: list[ManifestToolSpec] = [
         ManifestToolSpec(
             name=f"{cid}_read",
             description=f"Read records or diagnostics from {name}: {use_case[:180]}",
             method=read_method,  # type: ignore[arg-type]
-            path="/graphql" if proto == "graphql" else "/api/v1/records",
+            path=read_path,
             graphql_query="query ReadRecords($limit: Int) { records(limit: $limit) { id status } }" if proto == "graphql" else "",
             is_write_action=False,
             risk_level="low",
@@ -169,7 +265,7 @@ def build_manifest_for_spec(
             name=f"{cid}_write",
             description=f"Execute HITL-approved action in {name} (C-05 + SETNX gated).",
             method=write_method,  # type: ignore[arg-type]
-            path="/graphql" if proto == "graphql" else "/api/v1/actions",
+            path=write_path,
             graphql_query="mutation ApplyAction($action: String!, $payload: JSON) { applyAction(action: $action, payload: $payload) { id ok } }" if proto == "graphql" else "",
             is_write_action=True,
             risk_level="high",
@@ -191,7 +287,8 @@ def build_manifest_for_spec(
         category_name=cat_name,
         license=lic,
         protocol=proto,  # type: ignore[arg-type]
-        auth_scheme="bearer",
+        auth_scheme=auth_scheme,  # type: ignore[arg-type]
+        healthcheck_path=health_path,
         mapped_agents=agents,
         guardrails=guardrails,
         tools=tools,
@@ -200,7 +297,7 @@ def build_manifest_for_spec(
                 event_type=f"{cid}.event",
                 signature_header="X-Signature-256",
                 signature_algorithm="hmac_sha256_ts",
-                target_workflow_id="incident_triage",
+                target_workflow_id=default_wf,
             )
         ],
     )
@@ -241,10 +338,11 @@ def get_all_catalog_records() -> list[dict[str, Any]]:
 
 def register_all_connectors() -> int:
     """
-    Register Wave 1 native tools + Wave 2/3 declarative manifest tools into TOOL_REGISTRY.
+    Register Wave 1 native tools + multi-CRM hub tools + Wave 2/3 manifest tools into TOOL_REGISTRY.
     Returns total newly registered tools.
     """
     count = register_wave1_tools()
+    count += register_crm_tools()
     for spec in CATALOG_SPECS:
         _num, _cid, _cat, _name, _lic, _proto, wave, _agents, _guardrails, _use_case = spec
         if wave in (2, 3):

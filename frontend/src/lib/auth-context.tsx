@@ -22,6 +22,7 @@ interface AuthContextValue {
   pendingApprovalsCount: number;
   anomalyAlerts: string[];
   refreshSessionStats: () => Promise<void>;
+  register: (email: string, password: string) => Promise<UserResponse>;
   login: (email: string, password: string) => Promise<UserResponse>;
   switchDemoRole: (role: UserRole) => Promise<void>;
   logout: () => Promise<void>;
@@ -75,6 +76,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       mounted = false;
     };
   }, [refreshSessionStats]);
+
+  const register = useCallback(
+    async (email: string, password: string): Promise<UserResponse> => {
+      const res = await api.register(email, password);
+      setAccessToken(res.access_token);
+      setUser(res.user);
+      setViewRoleState(res.user.role);
+      await refreshSessionStats();
+      return res.user;
+    },
+    [refreshSessionStats]
+  );
 
   const login = useCallback(
     async (email: string, password: string): Promise<UserResponse> => {
@@ -150,6 +163,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         pendingApprovalsCount,
         anomalyAlerts,
         refreshSessionStats,
+        register,
         login,
         switchDemoRole,
         logout,

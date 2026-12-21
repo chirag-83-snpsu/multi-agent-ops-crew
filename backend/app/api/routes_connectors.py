@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +21,7 @@ from app.models.schemas import (
     TenantConnectorUpdateRequest,
 )
 from app.orchestrator.state import AgentRole
+from app.tools.connectors.base import build_auth_headers
 from app.tools.connectors.manifest import generate_manifest_from_openapi, register_manifest
 from app.tools.gateway import ToolGateway
 from app.tools.registry import TOOL_REGISTRY
@@ -327,23 +329,60 @@ async def test_connector_instance(
             ) if not any(f.is_required() for f in t.args_schema.model_fields.values() if f is not None) else None
         tested.append(t.name)
 
-    row.last_health_status = "healthy"
+    live_reachable: bool | None = None
+    http_status: int | None = None
+    probe_note = "Sandbox contract verified"
+    if row.base_url and row.base_url.startswith(("http://", "https://")):
+        cat_entry = (
+            await db.execute(
+                select(ConnectorCatalogEntry).where(
+                    ConnectorCatalogEntry.connector_id == row.connector_id
+                )
+            )
+        ).scalar_one_or_none()
+        manifest_data = cat_entry.manifest_json if cat_entry else {}
+        health_path = str(manifest_data.get("healthcheck_path") or "/")
+        auth_scheme = str(manifest_data.get("auth_scheme") or "bearer")
+        creds = decrypt_credentials(row.encrypted_credentials) if row.encrypted_credentials else {}
+        headers, params = build_auth_headers(auth_scheme, creds, connector_id=row.connector_id)
+        probe_url = f"{row.base_url.rstrip('/')}/{health_path.lstrip('/')}"
+        try:
+            validate_outbound_url(probe_url, allow_trusted_internal=row.allow_internal_service)
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                probe_resp = await client.get(probe_url, headers=headers, params=params or None)
+            http_status = probe_resp.status_code
+            live_reachable = probe_resp.status_code < 500
+            probe_note = f"Live probe {probe_url} -> HTTP {probe_resp.status_code}"
+        except Exception as exc:
+            live_reachable = False
+            probe_note = f"Live probe unreachable ({type(exc).__name__}); sandbox fallback ready"
+
+    ok = True if (row.dry_run_default or not row.base_url or live_reachable) else False
+    row.last_health_status = "healthy" if ok else "degraded"
     row.last_health_checked_at = datetime.now(timezone.utc)
     await record_audit_event(
         db,
         actor=f"user:{user.email}",
         event_type="admin.connector_tested",
-        payload={"instance_slug": row.instance_slug, "connector_id": row.connector_id, "ok": True},
+        payload={
+            "instance_slug": row.instance_slug,
+            "connector_id": row.connector_id,
+            "ok": ok,
+            "live_reachable": live_reachable,
+            "http_status": http_status,
+        },
     )
     await db.commit()
     return ConnectorTestResponse(
         instance_slug=row.instance_slug,
         connector_id=row.connector_id,
-        ok=True,
+        ok=ok,
         ssrf_valid=ssrf_valid,
-        mode="sandbox" if not row.base_url else "verified",
-        detail="SSRF policy & ToolGateway contract checks passed",
+        mode="sandbox" if not row.base_url else ("live_verified" if live_reachable else ("sandbox_fallback" if row.dry_run_default else "unreachable")),
+        detail=f"SSRF policy & ToolGateway checks passed ({probe_note})",
         tested_tools=tested,
+        live_reachable=live_reachable,
+        http_status=http_status,
     )
 
 
