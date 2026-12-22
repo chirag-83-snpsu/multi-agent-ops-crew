@@ -31,6 +31,7 @@ from app.orchestrator.state import (
     compute_payload_hash,
 )
 from app.tools.gateway import ToolGateway, ToolPolicyError
+from app.tools.registry import TOOL_REGISTRY
 from app.workflows.domain_workflows import build_domain_initial_read, build_domain_plan
 from app.workflows.incident_triage import DEFAULT_ALLOWED_TOOLS, DEFAULT_PROMPTS
 
@@ -274,10 +275,38 @@ async def planner_node(state: CrewRunState) -> dict[str, Any]:
                     ],
                 }
 
+            exec_allowed = (allowed_tools or DEFAULT_ALLOWED_TOOLS).get("executor", [])
+            available_tools = []
+            for tname in exec_allowed:
+                tdef = TOOL_REGISTRY.get(tname)
+                if tdef is None:
+                    continue
+                schema = tdef.args_schema.model_json_schema()
+                available_tools.append(
+                    {
+                        "tool_name": tdef.name,
+                        "is_write_action": tdef.is_write_action,
+                        "description": tdef.description,
+                        "required_args": schema.get("required", []),
+                        "arg_properties": {
+                            k: {
+                                kk: vv
+                                for kk, vv in v.items()
+                                if kk in {"type", "enum", "default", "description", "pattern"}
+                            }
+                            for k, v in schema.get("properties", {}).items()
+                        },
+                    }
+                )
+
             llm_res = await LLMRouter.invoke_structured(
                 agent_role=AgentRole.PLANNER,
                 system_prompt=prompt_cfg["system_prompt"],
-                user_payload={"incident": inc, "initial_logs": log_preview},
+                user_payload={
+                    "incident": inc,
+                    "initial_logs": log_preview,
+                    "available_tools": available_tools,
+                },
                 step_count=state["step_count"],
                 max_steps=state["max_steps"],
                 cost_usd=state["cost_usd"],

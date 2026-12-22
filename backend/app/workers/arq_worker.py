@@ -15,6 +15,7 @@ from app.models.db_models import Run, WorkflowConfig
 from app.orchestrator.nodes import set_schedule_sla_callback
 from app.orchestrator.runner import resume_after_approval, resume_failed_run, run_crew_execution
 from app.orchestrator.state import RunStatus
+from app.tools.connectors.catalog_data import register_all_connectors
 from app.workers.retention_jobs import nightly_retention_cleanup
 from app.workers.sla_jobs import dispatch_approval_notification, expire_approval_job
 
@@ -113,6 +114,8 @@ async def scheduled_ops_check_cron(ctx: dict) -> str:
 
 
 async def _worker_on_startup(ctx: dict) -> None:
+    register_all_connectors()
+
     async def _schedule_sla(run_id: UUID, approval_id: UUID, sla_minutes: int) -> None:
         pool = ctx.get("redis")
         if pool is not None:

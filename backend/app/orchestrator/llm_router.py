@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import json
 import os
 from typing import Any, Awaitable, Callable
 
@@ -148,6 +149,54 @@ def _is_failover_status(exc: Exception) -> bool:
     return any(code in msg for code in ("429", "rate limit", "502", "503", "504", "overloaded"))
 
 
+_ROLE_JSON_CONTRACTS: dict[AgentRole, str] = {
+    AgentRole.PLANNER: (
+        'Respond ONLY with a valid JSON object matching this exact schema (no extra keys):\n'
+        '{\n'
+        '  "incident_summary": "<non-empty string>",\n'
+        '  "rationale": "<non-empty string>",\n'
+        '  "tasks": [\n'
+        '    {\n'
+        '      "task_id": "t1",\n'
+        '      "description": "<non-empty string>",\n'
+        '      "tool_name": "<exact tool_name from available_tools in user JSON>",\n'
+        '      "tool_args": {"<arg_key>": "<arg_value>"},\n'
+        '      "is_write_action": <boolean matching available_tools>\n'
+        '    }\n'
+        '  ]\n'
+        '}\n'
+        'Include 1 to 6 tasks, using ONLY tool_name values listed in available_tools and valid arg_properties.'
+    ),
+    AgentRole.VERIFIER: (
+        'Respond ONLY with a valid JSON object matching this exact schema (no extra keys):\n'
+        '{\n'
+        '  "verdict": "PASS" | "RETRY" | "ESCALATE",\n'
+        '  "feedback": "<non-empty string>",\n'
+        '  "policy_violations": ["<string>"]\n'
+        '}'
+    ),
+    AgentRole.NOTIFIER: (
+        'Respond ONLY with a valid JSON object matching this exact schema (no extra keys):\n'
+        '{\n'
+        '  "headline": "<non-empty string>",\n'
+        '  "root_cause": "<non-empty string>",\n'
+        '  "recommended_actions": ["<string>"],\n'
+        '  "deliveries": []\n'
+        '}\n'
+        'Preserve the input deliveries array objects in "deliveries".'
+    ),
+    AgentRole.EXECUTOR: (
+        'Respond ONLY with a valid JSON object matching the requested output schema.'
+    ),
+}
+
+
+def _build_structured_system_prompt(agent_role: AgentRole, base_prompt: str) -> str:
+    """Append explicit JSON output contract required by providers like Groq/Gemini."""
+    contract = _ROLE_JSON_CONTRACTS.get(agent_role, _ROLE_JSON_CONTRACTS[AgentRole.EXECUTOR])
+    return f"{base_prompt.strip()}\n\n{contract}"
+
+
 class LLMRouter:
     """
     Role-based LLM Router with pre-call step/budget enforcement and primary->fallback failover.
@@ -225,8 +274,8 @@ class LLMRouter:
 
         caller = acompletion_fn or litellm.acompletion
         messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": str(user_payload)},
+            {"role": "system", "content": _build_structured_system_prompt(agent_role, system_prompt)},
+            {"role": "user", "content": json.dumps(user_payload, default=str)},
         ]
 
         async def _call(model: str) -> Any:
@@ -254,8 +303,6 @@ class LLMRouter:
             tokens_in = int(raw_resp.get("tokens_in", 200))
             tokens_out = int(raw_resp.get("tokens_out", 200))
         else:
-            import json
-
             text = raw_resp.choices[0].message.content
             if isinstance(text, str):
                 cleaned = text.strip()

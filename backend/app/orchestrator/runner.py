@@ -26,7 +26,12 @@ async def get_checkpointer() -> AsyncIterator[Any]:
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
         async with AsyncPostgresSaver.from_conn_string(ckpt_url) as saver:
-            await saver.setup()
+            async with saver.conn.cursor() as cur:
+                await cur.execute("SELECT to_regclass('public.checkpoints')")
+                row = await cur.fetchone()
+            existing_tbl = row["to_regclass"] if isinstance(row, dict) else (row[0] if row else None)
+            if not existing_tbl:
+                await saver.setup()
             yield saver
     else:
         yield _memory_checkpointer

@@ -41,8 +41,9 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
+    url = get_url()
     section = config.get_section(config.config_ini_section, {})
-    section["sqlalchemy.url"] = get_url()
+    section["sqlalchemy.url"] = url
     connectable = async_engine_from_config(
         section,
         prefix="sqlalchemy.",
@@ -51,6 +52,13 @@ async def run_async_migrations() -> None:
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await connectable.dispose()
+
+    if url.startswith("postgresql"):
+        from langgraph.checkpoint.postgres import PostgresSaver
+
+        sync_url = url.replace("+asyncpg", "").replace("+psycopg", "")
+        with PostgresSaver.from_conn_string(sync_url) as saver:
+            saver.setup()
 
 
 def run_migrations_online() -> None:
