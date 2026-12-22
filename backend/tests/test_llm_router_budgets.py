@@ -4,11 +4,14 @@ import pytest
 from langgraph.checkpoint.memory import MemorySaver
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.models.db_models import Run
 from app.orchestrator.llm_router import (
     BudgetExceededError,
     LLMRouter,
     StepLimitExceededError,
+    get_role_route,
+    resolve_effective_models,
 )
 from app.orchestrator.runner import run_crew_execution
 from app.orchestrator.state import AgentRole, RunStatus
@@ -90,3 +93,18 @@ async def test_run_exceeding_max_steps_halts_in_failed_state(db_session, memory_
     refreshed = (await db_session.execute(select(Run).where(Run.id == run_id))).scalar_one()
     assert refreshed.status == RunStatus.FAILED.value
     assert refreshed.error_message is not None
+
+
+def test_free_llm_provider_auto_resolution(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "openai_api_key", "")
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    monkeypatch.setattr(settings, "groq_api_key", "gsk_free_test_123")
+    monkeypatch.setattr(settings, "gemini_api_key", "AIza_free_test_456")
+    monkeypatch.setattr(settings, "openrouter_api_key", "")
+    monkeypatch.setattr(settings, "ollama_api_base", "")
+
+    route = get_role_route(AgentRole.PLANNER)
+    p, f = resolve_effective_models(settings, route, "gpt-4o", "claude-3-5-sonnet-20241022")
+    assert p == "groq/llama-3.3-70b-versatile"
+    assert f == "gemini/gemini-2.5-flash"

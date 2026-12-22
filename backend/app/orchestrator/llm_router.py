@@ -1,9 +1,10 @@
 from dataclasses import dataclass
+import os
 from typing import Any, Awaitable, Callable
 
 import litellm
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.orchestrator.state import AgentRole
 
 
@@ -75,6 +76,65 @@ def estimate_cost_usd(route: ModelRoute, tokens_in: int, tokens_out: int) -> flo
     return round(cost, 6)
 
 
+def _sync_provider_env(settings: Settings) -> list[tuple[str, str]]:
+    """Ensure configured provider API keys are visible to LiteLLM and return active free routes."""
+    env_map = {
+        "OPENAI_API_KEY": settings.openai_api_key,
+        "ANTHROPIC_API_KEY": settings.anthropic_api_key,
+        "GROQ_API_KEY": settings.groq_api_key,
+        "GEMINI_API_KEY": settings.gemini_api_key,
+        "OPENROUTER_API_KEY": settings.openrouter_api_key,
+        "OLLAMA_API_BASE": settings.ollama_api_base,
+    }
+    for env_key, val in env_map.items():
+        if val and not os.environ.get(env_key):
+            os.environ[env_key] = val
+
+    free_candidates: list[tuple[str, str]] = []
+    if settings.groq_api_key:
+        free_candidates.append(("groq/llama-3.3-70b-versatile", "groq/llama-3.1-8b-instant"))
+    if settings.gemini_api_key:
+        free_candidates.append(("gemini/gemini-2.5-flash", "gemini/gemini-2.0-flash"))
+    if settings.openrouter_api_key:
+        free_candidates.append(
+            ("openrouter/meta-llama/llama-3.3-70b-instruct:free", "openrouter/google/gemma-3-27b-it:free")
+        )
+    if settings.ollama_api_base:
+        free_candidates.append(("ollama/llama3.2", "ollama/qwen2.5"))
+    return free_candidates
+
+
+def resolve_effective_models(
+    settings: Settings,
+    route: ModelRoute,
+    requested_primary: str,
+    requested_fallback: str,
+) -> tuple[str, str]:
+    """
+    Resolve primary/fallback models so free-tier providers (Groq/Gemini/OpenRouter/Ollama)
+    work seamlessly even when seeded prompts default to gpt-4o / claude-3-5-sonnet.
+    """
+    free_routes = _sync_provider_env(settings)
+    if not free_routes:
+        return requested_primary, requested_fallback
+
+    is_openai_model = requested_primary.startswith(("gpt-", "o1", "o3", "o4"))
+    is_anthropic_model = requested_primary.startswith("claude-")
+    needs_remap = (is_openai_model and not settings.openai_api_key) or (
+        is_anthropic_model and not settings.anthropic_api_key
+    )
+    if not needs_remap:
+        return requested_primary, requested_fallback
+
+    # Prefer explicit non-OpenAI/Anthropic role setting from .env if configured
+    if not route.primary_model.startswith(("gpt-", "claude-", "o1", "o3", "o4")):
+        return route.primary_model, route.fallback_model
+
+    first_primary, first_fallback = free_routes[0]
+    second_primary = free_routes[1][0] if len(free_routes) > 1 else first_fallback
+    return first_primary, second_primary
+
+
 def _is_failover_status(exc: Exception) -> bool:
     status = getattr(exc, "status_code", None)
     if status in {429, 500, 502, 503, 504}:
@@ -130,7 +190,10 @@ class LLMRouter:
         fallback_model = fallback_override or route.fallback_model
 
         # Deterministic offline mock mode when enabled or no provider credentials are present
-        has_live_key = bool(settings.openai_api_key or settings.anthropic_api_key)
+        free_routes = _sync_provider_env(settings)
+        has_live_key = bool(
+            settings.openai_api_key or settings.anthropic_api_key or free_routes
+        )
         if (settings.llm_mock_mode or not has_live_key) and acompletion_fn is None:
             if mock_generator is None:
                 raise RuntimeError("mock_generator is required in llm_mock_mode")
@@ -148,6 +211,11 @@ class LLMRouter:
                 tokens_out=tokens_out,
                 cost_usd=call_cost,
                 used_fallback=False,
+            )
+
+        if acompletion_fn is None:
+            primary_model, fallback_model = resolve_effective_models(
+                settings, route, primary_model, fallback_model
             )
 
         caller = acompletion_fn or litellm.acompletion

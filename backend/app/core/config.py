@@ -52,9 +52,13 @@ class Settings(BaseSettings):
     jira_user_email: str = ""
     jira_api_token: str = ""
 
-    # LLM Routing
+    # LLM Routing (Free providers supported natively: Groq, Google Gemini, OpenRouter, Ollama)
     openai_api_key: str = ""
     anthropic_api_key: str = ""
+    groq_api_key: str = ""
+    gemini_api_key: str = ""
+    openrouter_api_key: str = ""
+    ollama_api_base: str = ""
     llm_planner_primary: str = "gpt-4o"
     llm_planner_fallback: str = "claude-3-5-sonnet-20241022"
     llm_executor_primary: str = "gpt-4o-mini"
