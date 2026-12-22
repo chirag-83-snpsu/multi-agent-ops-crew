@@ -101,6 +101,7 @@ def test_free_llm_provider_auto_resolution(monkeypatch):
     monkeypatch.setattr(settings, "anthropic_api_key", "")
     monkeypatch.setattr(settings, "groq_api_key", "gsk_free_test_123")
     monkeypatch.setattr(settings, "gemini_api_key", "AIza_free_test_456")
+    monkeypatch.setattr(settings, "nvidia_nim_api_key", "nvapi_free_test_789")
     monkeypatch.setattr(settings, "openrouter_api_key", "")
     monkeypatch.setattr(settings, "ollama_api_base", "")
 
@@ -108,3 +109,10 @@ def test_free_llm_provider_auto_resolution(monkeypatch):
     p, f = resolve_effective_models(settings, route, "gpt-4o", "claude-3-5-sonnet-20241022")
     assert p == "groq/openai/gpt-oss-120b"
     assert f == "gemini/gemini-2.5-flash"
+
+    # Also verify NVIDIA NIM when only NIM key is provided
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    p_nim, f_nim = resolve_effective_models(settings, route, "gpt-4o", "claude-3-5-sonnet-20241022")
+    assert p_nim == "nvidia_nim/qwen/qwen4-35b-a3b"
+    assert f_nim == "nvidia_nim/qwen/qwen4-35b-a3b"

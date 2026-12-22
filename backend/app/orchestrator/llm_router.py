@@ -83,6 +83,7 @@ def _sync_provider_env(settings: Settings) -> list[tuple[str, str]]:
         "ANTHROPIC_API_KEY": settings.anthropic_api_key,
         "GROQ_API_KEY": settings.groq_api_key,
         "GEMINI_API_KEY": settings.gemini_api_key,
+        "NVIDIA_NIM_API_KEY": settings.nvidia_nim_api_key,
         "OPENROUTER_API_KEY": settings.openrouter_api_key,
         "OLLAMA_API_BASE": settings.ollama_api_base,
     }
@@ -95,6 +96,10 @@ def _sync_provider_env(settings: Settings) -> list[tuple[str, str]]:
         free_candidates.append(("groq/openai/gpt-oss-120b", "groq/openai/gpt-oss-20b"))
     if settings.gemini_api_key:
         free_candidates.append(("gemini/gemini-2.5-flash", "gemini/gemini-2.5-flash"))
+    if settings.nvidia_nim_api_key:
+        free_candidates.append(
+            ("nvidia_nim/qwen/qwen4-35b-a3b", "nvidia_nim/qwen/qwen4-35b-a3b")
+        )
     if settings.openrouter_api_key:
         free_candidates.append(
             ("openrouter/meta-llama/llama-3.3-70b-instruct:free", "openrouter/google/gemma-3-27b-it:free")
