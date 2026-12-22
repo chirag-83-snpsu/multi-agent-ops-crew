@@ -80,6 +80,21 @@ async def create_prompt_version(
     user: User = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ) -> PromptVersionResponse:
+    existing = (
+        await db.execute(
+            select(PromptVersion).where(
+                PromptVersion.workflow_id == body.workflow_id,
+                PromptVersion.version_tag == body.version_tag,
+                PromptVersion.agent_role == body.agent_role,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Prompt version '{body.version_tag}' already exists for {body.workflow_id}/{body.agent_role}",
+        )
+
     pv = PromptVersion(
         workflow_id=body.workflow_id,
         version_tag=body.version_tag,

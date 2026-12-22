@@ -10,6 +10,7 @@ from app.orchestrator.llm_router import (
     BudgetExceededError,
     LLMRouter,
     StepLimitExceededError,
+    _build_candidate_chain,
     get_role_route,
     resolve_effective_models,
 )
@@ -116,3 +117,22 @@ def test_free_llm_provider_auto_resolution(monkeypatch):
     p_nim, f_nim = resolve_effective_models(settings, route, "gpt-4o", "claude-3-5-sonnet-20241022")
     assert p_nim == "nvidia_nim/qwen/qwen4-35b-a3b"
     assert f_nim == "nvidia_nim/qwen/qwen4-35b-a3b"
+
+
+def test_free_llm_cascade_includes_nvidia_nim_on_failover():
+    chain = _build_candidate_chain(
+        "groq/openai/gpt-oss-120b",
+        "gemini/gemini-2.5-flash",
+        [
+            ("groq/openai/gpt-oss-120b", "groq/openai/gpt-oss-20b"),
+            ("gemini/gemini-2.5-flash", "gemini/gemini-2.5-flash"),
+            ("nvidia_nim/qwen/qwen4-35b-a3b", "nvidia_nim/qwen/qwen4-35b-a3b"),
+        ],
+        include_free_cascade=True,
+    )
+    assert chain == [
+        "groq/openai/gpt-oss-120b",
+        "gemini/gemini-2.5-flash",
+        "groq/openai/gpt-oss-20b",
+        "nvidia_nim/qwen/qwen4-35b-a3b",
+    ]

@@ -212,7 +212,7 @@ def run_all_tests() -> None:
         reg_email = driver.find_element(By.CSS_SELECTOR, "input[type='email']")
         reg_pwd = driver.find_element(By.CSS_SELECTOR, "input[type='password']")
         reg_email.clear()
-        reg_email.send_keys("selenium.customer@acme.example")
+        reg_email.send_keys(f"selenium.{int(time.time())}@acme.example")
         reg_pwd.clear()
         reg_pwd.send_keys("CustomerOps!2026")
         click_button_containing(driver, "CREATE ACCOUNT ->")
@@ -454,6 +454,9 @@ def run_all_tests() -> None:
         wait_text(driver, "Service API key revoked")
 
         # Publish Prompt Version
+        ver_inp = driver.find_element(By.CSS_SELECTOR, "input[placeholder='Version tag']")
+        ver_inp.clear()
+        ver_inp.send_keys(f"v1.2.{int(time.time())}")
         click_button_containing(driver, "PUBLISH PROMPT")
         wait_text(driver, "Published prompt")
 

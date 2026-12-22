@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     # Login brute-force & API rate limiting
     login_max_attempts: int = 5
     login_lockout_seconds: int = 900  # 15 minutes
-    api_rate_limit_per_minute: int = 180
+    api_rate_limit_per_minute: int = 360
     webhook_rate_limit_per_minute: int = 60
 
     # Optional live integration credentials (blank = deterministic sandbox mode)
