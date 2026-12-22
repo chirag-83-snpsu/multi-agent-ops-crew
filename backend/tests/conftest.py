@@ -17,7 +17,14 @@ os.environ.setdefault("WEBHOOK_SLACK_CURRENT_SECRET", "test-slack-secret")
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import Base, get_engine, get_session_factory, reset_db_engine  # noqa: E402
 from app.core.redis_client import InMemoryRedisFallback, set_redis_override  # noqa: E402
+
+_PRE_IMPORT_ENV = dict(os.environ)
 from app.orchestrator.nodes import set_schedule_sla_callback  # noqa: E402
+
+# Prevent third-party imports (e.g. litellm's load_dotenv) from leaking local .env into pytest
+for _k in list(os.environ.keys()):
+    if _k not in _PRE_IMPORT_ENV:
+        os.environ.pop(_k, None)
 
 
 @pytest.fixture(autouse=True)

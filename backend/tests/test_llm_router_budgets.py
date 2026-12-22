@@ -106,5 +106,5 @@ def test_free_llm_provider_auto_resolution(monkeypatch):
 
     route = get_role_route(AgentRole.PLANNER)
     p, f = resolve_effective_models(settings, route, "gpt-4o", "claude-3-5-sonnet-20241022")
-    assert p == "groq/llama-3.3-70b-versatile"
+    assert p == "groq/openai/gpt-oss-120b"
     assert f == "gemini/gemini-2.5-flash"

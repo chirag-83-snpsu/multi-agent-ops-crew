@@ -92,9 +92,9 @@ def _sync_provider_env(settings: Settings) -> list[tuple[str, str]]:
 
     free_candidates: list[tuple[str, str]] = []
     if settings.groq_api_key:
-        free_candidates.append(("groq/llama-3.3-70b-versatile", "groq/llama-3.1-8b-instant"))
+        free_candidates.append(("groq/openai/gpt-oss-120b", "groq/openai/gpt-oss-20b"))
     if settings.gemini_api_key:
-        free_candidates.append(("gemini/gemini-2.5-flash", "gemini/gemini-2.0-flash"))
+        free_candidates.append(("gemini/gemini-2.5-flash", "gemini/gemini-2.5-flash"))
     if settings.openrouter_api_key:
         free_candidates.append(
             ("openrouter/meta-llama/llama-3.3-70b-instruct:free", "openrouter/google/gemma-3-27b-it:free")
@@ -252,7 +252,15 @@ class LLMRouter:
             import json
 
             text = raw_resp.choices[0].message.content
-            content = json.loads(text) if isinstance(text, str) else text
+            if isinstance(text, str):
+                cleaned = text.strip()
+                if cleaned.startswith("```"):
+                    cleaned = cleaned.strip("`")
+                    if cleaned.lower().startswith("json"):
+                        cleaned = cleaned[4:].strip()
+                content = json.loads(cleaned)
+            else:
+                content = text
             usage = getattr(raw_resp, "usage", None)
             tokens_in = int(getattr(usage, "prompt_tokens", 250) or 250)
             tokens_out = int(getattr(usage, "completion_tokens", 200) or 200)
